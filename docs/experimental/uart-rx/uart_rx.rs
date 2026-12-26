@@ -10,7 +10,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Bytes that the receive FIFO holds.
+/// Bytes that the receive FIFO holds: 128 on the ESP32-C6, 32 on the RP2350.
 pub uninterp spec fn capacity() -> nat;
 
 /// What the device has done so far. The threshold of the interrupt is one byte.
@@ -31,7 +31,9 @@ impl Device {
     }
 
     pub open spec fn wf(self) -> bool {
-        self.taken <= self.accepted.len()
+        self.taken <= self.accepted.len() && self.fifo().len() <= capacity()
+        // The register that counts them has eight bits.
+        && capacity() < 256
     }
 
     /// If a byte waits, an interrupt is pending, so that somebody will come for it.
@@ -74,6 +76,9 @@ pub tracked struct Uart {
 
 impl Uart {
     pub uninterp spec fn view(&self) -> Device;
+
+    /// The address of its registers. Whoever creates the token vouches for it.
+    pub uninterp spec fn base(&self) -> usize;
 }
 
 // TRUSTED: the three register accesses. `m` is the device at the access itself.
@@ -81,8 +86,10 @@ impl Uart {
 #[verifier::external_body]
 pub fn clear_interrupt(base: usize, Tracked(uart): Tracked<&mut Uart>)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         exists|m: Device| #[trigger] old(uart)@.runs_to(m) && (Device { raw: false, ..m }).runs_to(final(uart)@),
 {
     unsafe { ((base + 0x10) as *mut u32).write_volatile(1) }
@@ -91,8 +98,10 @@ pub fn clear_interrupt(base: usize, Tracked(uart): Tracked<&mut Uart>)
 #[verifier::external_body]
 pub fn waiting(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (n: u32)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         exists|m: Device| #[trigger] old(uart)@.runs_to(m) && n == m.fifo().len() && m.runs_to(final(uart)@),
 {
     unsafe { ((base + 0x1c) as *const u32).read_volatile() & 0xff }
@@ -101,9 +110,11 @@ pub fn waiting(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (n: u32)
 #[verifier::external_body]
 pub fn take(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (byte: u8)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
         old(uart)@.fifo().len() > 0,
     ensures
+        final(uart).base() == base,
         exists|m: Device, after: Device| #[trigger]
             old(uart)@.runs_to(m) && byte == m.fifo()[0] && #[trigger] taken_from(m, after) && after.runs_to(final(uart)@),
 {
@@ -113,8 +124,10 @@ pub fn take(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (byte: u8)
 /// `uart::read` of the ESP32-C6 port. Nothing about the interrupt is required.
 pub fn read(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (byte: Option<u8>)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         final(uart)@.wf(),
         old(uart)@.accepted.is_prefix_of(final(uart)@.accepted),
         match byte {
@@ -140,8 +153,10 @@ pub fn read(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (byte: Option<u8>
 #[verifier::exec_allows_no_decreases_clause]
 pub fn drain(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         final(uart)@.wf(),
         final(uart)@.no_lost_wakeup(),
         final(uart)@.no_false_alarm(),
@@ -156,6 +171,7 @@ pub fn drain(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>)
     }
     while let Some(byte) = read(base, Tracked(uart))
         invariant
+            uart.base() == base,
             uart@.wf(),
             start.wf(),
             start.accepted.is_prefix_of(uart@.accepted),
@@ -177,8 +193,10 @@ pub fn drain(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>)
 /// may wait without an interrupt, and the caller must see to it that this runs again.
 pub fn drain_at_most(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>, limit: usize) -> (done: bool)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         final(uart)@.wf(),
         done ==> final(uart)@.no_lost_wakeup() && final(uart)@.no_false_alarm(),
         old(uart)@.accepted.is_prefix_of(final(uart)@.accepted),
@@ -196,6 +214,7 @@ pub fn drain_at_most(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut 
             left <= limit,
             start == old(uart)@,
             before == old(sink)@,
+            uart.base() == base,
             uart@.wf(),
             start.wf(),
             start.accepted.is_prefix_of(uart@.accepted),
@@ -220,6 +239,8 @@ pub fn drain_at_most(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut 
 /// The usual mistake, "empty the FIFO, then clear the interrupt", is not merely hard
 /// to prove. In the model a byte can arrive in between, and then waits unannounced.
 pub proof fn clearing_last_can_lose_a_wakeup()
+    requires
+        0 < capacity() < 256,
     ensures
         exists|empty: Device, arrived: Device|
             #![trigger empty.runs_to(arrived)]
