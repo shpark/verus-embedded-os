@@ -15,8 +15,9 @@ Armv8-M, in QEMU, on one core.
 
 Only the grey part is verified: scheduling, blocking, time limits, hand-over and
 priority inheritance follow a written specification. So do the instructions that save and
-restore tasks, and the choice of what memory each task may access. Boot, the rest of the
-trap handlers and the programming of the hardware are tested, not proven. This is a
+restore tasks, the choice of what memory each task may access, and the register values that
+enforce it on RISC-V and Armv8-M. Boot, drivers and the rest of the trap handlers are tested,
+not proven. This is a
 research project and not ready for products.
 
 ## Use

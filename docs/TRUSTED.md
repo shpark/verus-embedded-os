@@ -11,8 +11,9 @@ The proofs assume these are correct:
   the firmware puts only results and the next `pc` into a save area, and that the area
   is real memory. On
   Armv8-M also the registers that the hardware saves by itself
-- For isolation: that the firmware programs the PMP, page tables or MPU as
-  `Layout::regions` says, that tasks run unprivileged, and that every variable of the
+- For isolation: the functions in `protect.rs` that say what the hardware makes of PMP and
+  MPU registers, that the firmware writes the words computed there, that the arm64 page
+  tables are as `Layout::regions` says, that tasks run unprivileged, and that every variable of the
   kernel lies in the section `.bss.kernel`. `check.sh` looks for strays
 - Interrupt handlers, which are part of the application but run inside the kernel. A
   handler that does not serve its device, or runs for long, stops everything else
@@ -25,6 +26,8 @@ The proofs assume these are correct:
   - arm64 `virt`: entry at EL1 with the MMU off, UART usable without setup for output,
     and caches that need no invalidation before they are turned on
   - `mps2-an505`: Secure state, 20 MHz system clock
+- That nothing gets around the protection of the CPU: no task controls a device that
+  can access memory by itself, and the linker script gives no byte two addresses
 
 `kernel-core` contains no `assume`, `admit` or `external_body`. `scripts/check.sh`
 rejects these, both by a text search and with the verifier's `--no-cheating`. It runs

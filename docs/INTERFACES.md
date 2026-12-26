@@ -19,8 +19,11 @@ Ask a file's owner before editing it. Change this document before changing a sha
 | `firmware/src/arch/<family>` | Boot, traps, context switch | `board` |
 | `firmware/src/board/<machine>` | Console, timer, interrupt controller, exit | nothing |
 
-The contracts are at the top of `arch/mod.rs` and `board/mod.rs`. To add a
-target, implement both, add a linker script, and list the target in
+The contracts are at the top of `arch/mod.rs` and `board/mod.rs`. To add a board, write
+`board/<name>.rs` and `link/<name>.ld` with its memory, and list the name in `build.rs`, in
+`board/mod.rs` and as a feature in `Cargo.toml`. Without such a feature, the board is the
+QEMU machine for the target. Build each board with its own `--target-dir`, since boards can
+share a target. A new CPU family also needs a module in `arch/`, and its target in
 `rust-toolchain.toml`, `.cargo/config.toml`, `scripts/run-qemu.sh` and `scripts/check.sh`.
 
 | Target | Machine (QEMU) | Status |
@@ -48,7 +51,8 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
 `spec.rs` says what the kernel does, `kernel.rs` implements it, and `theorems.rs`
 derives properties from the specification alone. `dispatcher.rs` adds what a kernel
 entry needs around it, `context.rs` has the programs that save and restore tasks,
-and `memory.rs` decides what tasks may access.
+`memory.rs` decides what tasks may access, and `protect.rs` turns that into words for
+the registers of the memory protection.
 
     Kernel::new()                       only the idle task
     init_semaphore(index, units)        before start
@@ -62,6 +66,8 @@ and `memory.rs` decides what tasks may access.
 
     Layout::check()                     at boot
     regions(task)                       what the task may access
+    pmp(regions, bits, deny_rest)       PMP entries for RISC-V
+    mpu(range, access)                  MPU region for Armv8-M
 
 `Event` is `Tick`, `Yield`, `Sleep`, `SemTake`, `SemGive`, `Lock`, `Unlock`,
 `Send`, `Receive`, `Stop`, or from interrupt handlers `Signal` and `Post`. Those that can
