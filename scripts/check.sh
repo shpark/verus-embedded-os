@@ -50,6 +50,9 @@ firmware() {
         { scripts/qemu-test.py --elf-dir "target/$t/debug" && scripts/qemu-test.py --elf-dir "target/$t/release"
         } >"$logs/$t" 2>&1 & pids+=($!)
     done
+    # A core like those of microcontrollers.
+    targets+=(small-rv32)
+    QEMU_CPU=small scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" >"$logs/small-rv32" 2>&1 & pids+=($!)
     for t in "${!targets[@]}"; do
         wait "${pids[$t]}" || rc=1
         echo "-- ${targets[$t]}"; cat "$logs/${targets[$t]}"

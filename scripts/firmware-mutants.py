@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 JOBS = int(os.environ.get("MUTANT_JOBS", min(6, (os.cpu_count() or 4) // 4 or 1)))
 RV32, RV64 = "riscv32imac-unknown-none-elf", "riscv64imac-unknown-none-elf"
+SMALL = "small " + RV32 # run with QEMU_CPU=small
 ARM64, V8M = "aarch64-unknown-none-softfloat", "thumbv8m.main-none-eabi"
 
 GRANT = "    if next.index != current {\n        arch::grant_stack(system.layout.stack(next.index));\n    }\n"
@@ -24,8 +25,9 @@ MUTANTS = {
     "fault-not-stopped": (RV64, "tasks.rs", "            dispatcher.call(Event::Stop);", "            dispatcher.call(Event::Yield);"),
     "bad-layout": (RV32, "tasks.rs", "stacks: Range { start: stacks, end: stacks +", "stacks: Range { start: stacks, end: stacks + 4096 +"),
     "riscv-privileged-tasks": (RV32, "arch/riscv/mod.rs", "if privileged { MSTATUS_MPP_M } else { 0 }", "MSTATUS_MPP_M"),
-    "riscv-writable-constants": (RV64, "arch/riscv/mod.rs", "Access::Read => PMP_READ,", "Access::Read => PMP_READ | PMP_WRITE,"),
-    "riscv-executable-data": (RV32, "arch/riscv/mod.rs", "Access::ReadWrite => PMP_READ | PMP_WRITE,", "Access::ReadWrite => PMP_READ | PMP_WRITE | PMP_EXECUTE,"),
+    "riscv-swapped-bits": (RV32, "board/qemu_virt_riscv.rs", "[1, 2, 4]", "[4, 2, 1]"),
+    "riscv-wait-allowed": (SMALL, "arch/riscv/mod.rs", "MSTATUS_MPIE | MSTATUS_TW |", "MSTATUS_MPIE |"),
+    "riscv-wrong-entry": (RV64, "arch/riscv/mod.rs", "csrw pmpaddr0, {}\", in(reg) napot(stack)", "csrw pmpaddr1, {}\", in(reg) napot(stack)"),
     "riscv-ecall-again": (RV64, "arch/riscv/mod.rs", "            words[PC] += 4; // resume after the ecall\n", ""),
     "riscv-encode-load": (RV64, "arch/riscv/encode.rs", "((slot * XB) as u32) << 20", "((slot * 4) as u32) << 20"),
     "riscv-mscratch-kept": (RV32, "arch/riscv/mod.rs", "    csrrw t6, mscratch, t6\n", "    csrr t6, mscratch\n"),
@@ -40,8 +42,8 @@ MUTANTS = {
     "v8m-foreign-frame": (V8M, "arch/armv8m/mod.rs", "\n        && stack.start <= sp\n        && sp <= stack.end - size_of::<Frame>()", " || stack.start == sp"),
     "arm64-thread-not-saved": (ARM64, "arch/arm64/encode.rs", "Sys::Thread => 3 << 16 | 13 << 12 | 2 << 5,", "Sys::Thread => 3 << 16 | 13 << 12 | 3 << 5,"),
     "v8m-no-mpu": (V8M, "arch/armv8m/mod.rs", "    MPU_CTRL.write_volatile(MPU_CTRL_ENABLE_PRIVDEFENA);\n", ""),
-    "v8m-executable-data": (V8M, "arch/armv8m/mod.rs", "Access::ReadWrite => NEVER_EXECUTE,", "Access::ReadWrite => 0,"),
     "arm64-executable-data": (ARM64, "arch/arm64/mmu.rs", "Access::ReadWrite => EL0 | NEVER_EXECUTE_EL0 | NEVER_EXECUTE_EL1,", "Access::ReadWrite => EL0 | NEVER_EXECUTE_EL1,"),
+    "v8m-non-secure-free": (V8M, "arch/armv8m/mod.rs", """    MPU_CTRL_NS.write_volatile(1);\n    asm!("msr control_ns, {}", in(reg) CONTROL_UNPRIVILEGED);\n""", ""),
     "v8m-current-not-updated": (V8M, "arch/armv8m/mod.rs", "    CURRENT = kernel_entry(why);\n    CURRENT\n", "    kernel_entry(why)\n"),
     "v8m-breakpoint-fatal": (V8M, "arch/armv8m/boot.rs", "    .word fault_entry           @ NMI\n    .rept 5 ", "    .word fault_entry           @ NMI\n    .word fault_entry\n    .rept 4 "),
 }
@@ -52,11 +54,12 @@ def run(name, base):
     tree = base / name
     shutil.copytree(ROOT, tree, ignore=lambda d, names: {".git", ".worktrees", "target"} & set(names) if Path(d) == ROOT else set())
     path = tree / "crates/firmware/src" / file
+    cpu, target = target.split() if " " in target else ("", target)
     text = path.read_text()
     if text.count(old) != 1:
         return False, f"BROKEN MUTANT: text occurs {text.count(old)} times in {file}"
     path.write_text(text.replace(old, new))
-    env = dict(os.environ, CARGO_BUILD_JOBS="4", CARGO_TARGET_DIR=str(tree / "target"))
+    env = dict(os.environ, CARGO_BUILD_JOBS="4", CARGO_TARGET_DIR=str(tree / "target"), QEMU_CPU=cpu)
     build = subprocess.run(["cargo", "build", "-q", "-p", "firmware", "--locked", "--target", target],
                            cwd=tree, env=env, capture_output=True, text=True)
     if build.returncode:

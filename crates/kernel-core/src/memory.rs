@@ -381,6 +381,30 @@ impl Layout {
     }
 }
 
+/// A task can run the code, read the constants, and use the variables and its
+/// own stack, but not execute them.
+pub proof fn tasks_have_what_they_need(l: Layout, task: int, a: int)
+    requires
+        l.wf(),
+        0 <= task < MAX_TASKS,
+    ensures
+        l.text.has(a) ==> l.may_execute(task, a),
+        l.text.has(a) || l.rodata.has(a) ==> l.may_read(task, a),
+        l.data.has(a) || l.stack_spec(task).has(a) ==> l.may_read(task, a) && l.may_write(task, a) && !l.may_execute(task, a),
+{
+    let own = l.stack_spec(task);
+    let regions = l.regions_spec(task);
+    assert(own.has(a) ==> l.stacks.has(a)) by {
+        lemma_stack(l, task);
+    }
+    assert(regions[0] == (l.text, Access::Code) && regions[1] == (l.rodata, Access::Read));
+    assert(regions[2] == (l.data, Access::ReadWrite) && regions[3] == (own, Access::ReadWrite));
+    if l.data.has(a) || own.has(a) {
+        assert(!l.text.has(a));
+        assert(!l.may_execute(task, a));
+    }
+}
+
 /// A task can neither read nor write the kernel's memory or the stack of
 /// another task, cannot change code or constants, and cannot execute what
 /// any task can write.

@@ -320,5 +320,20 @@
       "two-faults: others go on"
     ],
     "max_matches": {"FAULT": 2}
+  },
+  {
+    "name": "non-secure",
+    "image": "non_secure",
+    "description": "A task that leaves Secure state on Armv8-M is stopped, and no other.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": ["PANIC", "CAME BACK"],
+    "ordered_patterns": [
+      "non-secure: start",
+      "non-secure: bystander goes on",
+      "non-secure: pass"
+    ],
+    "max_matches": {"FAULT": 1}
   }
 ]

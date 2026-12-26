@@ -66,6 +66,19 @@ MUTANTS = {
     "writable-constants": ("memory.rs", "(self.rodata, Access::Read)", "(self.rodata, Access::ReadWrite)", 2),
     "executable-data": ("memory.rs", "(self.data, Access::ReadWrite)", "(self.data, Access::Code)", 2),
     "stack-of-neighbour": ("memory.rs", "start + self.stack_size }", "start + self.stack_size + self.unit }"),
+    "unchecked-constants": ("memory.rs", " && self.text.apart(self.rodata)", ""),
+    "unchecked-size": ("memory.rs", " && check_pow2(self.end - self.start)", ""),
+    "region-too-large": ("memory.rs", "range.size() / 8 - 1", "range.size() / 4 - 1"),
+    "region-address": ("memory.rs", "range.start / 4 +", "range.start / 8 +", 2),
+    "pmp-executable": ("protect.rs", "let x0 = if let Access::Code = access { x } else { 0 };", "let x0 = x;"),
+    "pmp-writable": ("protect.rs", "let w0 = if let Access::ReadWrite = access { w } else { 0 };", "let w0 = w;"),
+    "pmp-order": ("protect.rs", "[napot(stack), napot(text), napot(rodata)", "[napot(stack), napot(rodata), napot(text)"),
+    "pmp-rest-allowed": ("protect.rs", "let last = if deny_rest { NAPOT } else", "let last = if deny_rest { NAPOT | 1 } else"),
+    "pmp-rest-open": ("protect.rs", "let last = if deny_rest { NAPOT } else { 0 };", "let last = 0u8;"),
+    "pmp-rest-too-small": ("protect.rs", "        0x1fff_ffff\n", "        0x0fff_ffff\n"),
+    "mpu-executable-data": ("protect.rs", "Access::ReadWrite => 0b011", "Access::ReadWrite => 0b010"),
+    "mpu-writable-code": ("protect.rs", "Access::Code => 0b110", "Access::Code => 0b010"),
+    "mpu-limit": ("protect.rs", "let last = (range.end - 1) as u32;", "let last = range.end as u32;"),
     "unchecked-overlap": ("memory.rs", " && self.kernel.apart(self.data)", ""),
     "unchecked-stacks": ("memory.rs", "\n            && self.kernel.apart(self.stacks)", ""),
     "empty-kernel": ("memory.rs", "self.contexts.start < self.contexts.end && self.contexts.end\n            <= self.kernel.end && self.contexts.start % 16", "self.contexts.start % 16"),
@@ -108,6 +121,8 @@ def main():
     names = sys.argv[1:] or list(MUTANTS)
     if not (ROOT / "target/verus").is_dir():
         sys.exit("run scripts/check.sh first")
+    if verify(ROOT)[0]:
+        sys.exit("the proofs fail without any planted bug")
     bad = 0
     with tempfile.TemporaryDirectory(prefix="mutants-") as tmp, ThreadPoolExecutor(JOBS) as pool:
         for name, (ok, message) in zip(names, pool.map(lambda n: run(n, Path(tmp)), names)):

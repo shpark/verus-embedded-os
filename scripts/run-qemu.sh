@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run a firmware ELF in QEMU, on the machine its ELF header calls for; exit status comes from the guest.
 # Exit status 124 means timeout. The guest's console reads stdin if QEMU_STDIN is set.
+# QEMU_CPU=small takes away what RV32 microcontrollers lack, such as S-mode.
 set -euo pipefail
 
 if [ $# -lt 1 ] || [ ! -f "$1" ]; then
@@ -19,6 +20,10 @@ case "$machine:$class" in
     40:1) qemu=(qemu-system-arm -machine mps2-an505 -cpu cortex-m33 "${semihosting[@]}") ;;
     *) echo "$0: unsupported ELF machine $machine, class $class" >&2; exit 2 ;;
 esac
+
+if [ "${QEMU_CPU:-}" = small ]; then
+    qemu+=(-cpu rv32i,m=true,a=true,c=true,u=true,pmp=true,zicsr=true,zifencei=true)
+fi
 
 [ -n "${QEMU_STDIN:-}" ] || exec </dev/null
 exec timeout "${QEMU_TIMEOUT:-10}" "${qemu[@]}" -smp 1 \
