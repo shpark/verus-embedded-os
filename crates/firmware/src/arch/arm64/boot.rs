@@ -28,10 +28,16 @@ global_asm!(
     mov x0, #0x33ff             // RES1 bits only: no traps
     msr cptr_el2, x0
     msr hstr_el2, xzr
-    mrs x0, mdcr_el2            // no debug traps, and breakpoints go to EL1
+    mrs x0, mdcr_el2            // no debug traps, breakpoints go to EL1, and
     bic x0, x0, #0xf00
+    bic x0, x0, #0x60           // no traps of performance monitors
     msr mdcr_el2, x0
-    movz x0, #0x30d0, lsl #16   // RES1 bits only: MMU and caches off
+    mrs x0, id_aa64mmfr1_el1
+    ubfx x0, x0, #40, #4        // HCX: is there an HCRX_EL2?
+    cbz x0, 7f
+    mov x0, #(1 << 14)          // TCR2En: EL1 may write TCR2_EL1. Nothing else is on
+    msr S3_4_C1_C2_2, x0        // HCRX_EL2
+7:  movz x0, #0x30d0, lsl #16   // RES1 bits only: MMU and caches off
     movk x0, #0x0800
     msr sctlr_el1, x0
     mov x0, #0x3c5              // EL1 on SP_EL1, all exceptions masked
@@ -40,6 +46,28 @@ global_asm!(
     msr elr_el2, x0
     eret
 8:
+    .endm
+
+    // At EL1, set what a reset leaves unknown and nothing else sets. Changes x0. Each
+    // core needs this. The registers with a number are not on every CPU.
+    .macro RESET_EL1
+    mrs x0, S3_0_C0_C7_3        // ID_AA64MMFR3_EL1
+    ubfx x0, x0, #0, #4         // TCRX
+    cbz x0, 7f
+    msr S3_0_C2_C0_3, xzr       // TCR2_EL1: page table entries mean what paging needs
+7:  mov x0, #(1 << 12)          // TDCC: no debug channel for EL0
+    msr mdscr_el1, x0
+    mrs x0, id_aa64dfr0_el1
+    ubfx x0, x0, #8, #4         // PMUVer: 0 is none, and 15 not the standard one
+    add x0, x0, #1
+    tst x0, #0xe                // zero for 0 and 15, which became 1 and 16
+    b.eq 8f
+    msr pmuserenr_el0, xzr      // no performance monitors for EL0
+8:  mrs x0, id_aa64pfr0_el1
+    ubfx x0, x0, #44, #4        // AMU
+    cbz x0, 9f
+    msr S3_3_C13_C2_3, xzr      // AMUSERENR_EL0: no activity monitors for EL0
+9:  isb
     .endm
 
     .section .text.init, "ax", @progbits
@@ -59,6 +87,7 @@ _start:                         // the header of a Linux Image
     cmp x0, x1
     b.ne board_abort            // loaded at the wrong address
     LEAVE_EL2
+    RESET_EL1
     // The boot loader may have left lines of our memory in the cache. Drop them before
     // the first write, since writes with the MMU off go around the cache.
     mrs x2, ctr_el0
