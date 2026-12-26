@@ -41,12 +41,18 @@ kernel_data() {
 # Build every target in one cargo run, then test them in parallel. Both profiles
 # are tested: optimization can expose mistakes in assembly and volatile accesses.
 firmware() {
-    local t rc=0 pids=()
+    local b t rc=0 pids=()
     cargo build -q -p firmware --locked "${targets[@]/#/--target=}" || return 1
     cargo build -q -p firmware --locked --release "${targets[@]/#/--target=}" || return 1
     # Boards only get built here. To test on one, see tests/qemu/README.md.
     cargo build -q -p firmware --locked --features esp32c6 --target "${targets[0]}" --target-dir target/esp32c6 || return 1
     kernel_data "target/esp32c6/${targets[0]}/debug/stress" || return 1
+    for b in pico2 pico2-flash pico2-usb; do
+        cargo build -q -p firmware --locked --features "$b" --target "${targets[0]}" --target thumbv8m.main-none-eabi \
+            --target-dir "target/$b" || return 1
+        kernel_data "target/$b/${targets[0]}/debug/stress" || return 1
+        kernel_data "target/$b/thumbv8m.main-none-eabi/debug/stress" || return 1
+    done
     for t in "${targets[@]}"; do
         kernel_data "target/$t/debug/stress" || return 1
         kernel_data "target/$t/release/stress" || return 1
@@ -65,8 +71,11 @@ firmware() {
 
 harness() { scripts/qemu-test.py --self-test; }
 
+# The USB console of the Pico 2, against a model of the controller.
+usb() { scripts/usb-test.sh; }
+
 logs=$(mktemp -d); trap 'rm -rf "$logs"' EXIT
-steps=(escapes harness verify strict firmware); pids=()
+steps=(escapes harness usb verify strict firmware); pids=()
 for s in "${steps[@]}"; do "$s" >"$logs/$s" 2>&1 & pids+=($!); done
 rc=0
 for i in "${!steps[@]}"; do

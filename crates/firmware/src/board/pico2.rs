@@ -77,6 +77,7 @@ const RESETS_DONE: usize = 0x4002_0008;
 const RESET_IO_BANK0: u32 = 1 << 6;
 const RESET_PADS_BANK0: u32 = 1 << 9;
 const RESET_PLL_SYS: u32 = 1 << 14;
+const RESET_SYSCFG: u32 = 1 << 20;
 const RESET_UART0: u32 = 1 << 26;
 
 const GPIO0_CTRL: usize = 0x4002_8004;
@@ -146,7 +147,7 @@ unsafe fn start_clocks() {
 
     write(CLK_SYS_CTRL + CLEAR, CLK_SYS_FROM_AUX); // off the PLL, should it be running
     wait_for(CLK_SYS_SELECTED, 1);
-    write(CLK_REF_CTRL + SET, CLK_REF_FROM_XOSC);
+    write(CLK_REF_CTRL, CLK_REF_FROM_XOSC);
     wait_for(CLK_REF_SELECTED, 1 << CLK_REF_FROM_XOSC);
     write(CLK_REF_DIV, DIVIDE_BY_ONE); // newer boot ROMs change it
 
@@ -163,11 +164,15 @@ unsafe fn start_clocks() {
     wait_for(CLK_SYS_SELECTED, 1 << CLK_SYS_FROM_AUX);
     write(CLK_PERI_CTRL, CLK_PERI_ENABLE_FROM_XOSC);
 
-    for generator in [TICKS_WATCHDOG, TICKS_RISCV] {
-        write(generator, 0);
-        write(generator + 4, XOSC_MHZ); // microseconds
-        write(generator, 1);
-    }
+    start_ticks(TICKS_WATCHDOG);
+    start_ticks(TICKS_RISCV);
+}
+
+/// One tick each microsecond.
+unsafe fn start_ticks(generator: usize) {
+    write(generator, 0);
+    write(generator + 4, XOSC_MHZ);
+    write(generator, 1);
 }
 
 pub fn init() {
@@ -190,6 +195,7 @@ pub fn init() {
 
 #[cfg(not(feature = "pico2-usb"))]
 unsafe fn start_uart() {
+    write(RESETS_RESET + SET, RESET_UART0); // a debugger may have left it running
     end_reset(RESET_IO_BANK0 | RESET_PADS_BANK0 | RESET_UART0);
     // 12 MHz / (16 * 115200) = 6 + 33/64
     write(UART_IBRD, 6);
@@ -222,7 +228,9 @@ pub fn exit(code: u16) -> ! {
         for (i, value) in restart.into_iter().enumerate() {
             write(WATCHDOG_SCRATCH2 + 4 * i, value);
         }
+        start_ticks(TICKS_WATCHDOG); // not running yet after a fault early in `init`
         write(WATCHDOG_LOAD, 1000); // microseconds
+        end_reset(RESET_SYSCFG);
         write(SYSCFG_AUXCTRL + SET, POWMAN_OFF_CLK_REF);
         write(WATCHDOG_CTRL, WATCHDOG_ENABLE);
     }
