@@ -75,7 +75,7 @@ MUTANTS = {
     "pmp-order": ("protect.rs", "[napot(stack), napot(text), napot(rodata)", "[napot(stack), napot(rodata), napot(text)"),
     "pmp-rest-allowed": ("protect.rs", "let last = if deny_rest { NAPOT } else", "let last = if deny_rest { NAPOT | 1 } else"),
     "pmp-rest-open": ("protect.rs", "let last = if deny_rest { NAPOT } else { 0 };", "let last = 0u8;"),
-    "pmp-rest-too-small": ("protect.rs", "        0x1fff_ffff\n", "        0x0fff_ffff\n"),
+    "pmp-rest-too-small": ("protect.rs", "        0x1fff_ffff\n", "        0x0fff_ffff\n", 2),
     "mpu-executable-data": ("protect.rs", "Access::ReadWrite => 0b011", "Access::ReadWrite => 0b010"),
     "mpu-writable-code": ("protect.rs", "Access::Code => 0b110", "Access::Code => 0b010"),
     "mpu-limit": ("protect.rs", "let last = (range.end - 1) as u32;", "let last = range.end as u32;"),

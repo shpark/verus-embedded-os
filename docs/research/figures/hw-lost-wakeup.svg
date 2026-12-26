@@ -1,0 +1,58 @@
+<svg width="760" height="234" style="color:#000;--figure-bg:#fff" class="dia" viewBox="0 0 760 234" role="img" aria-labelledby="hw-lost-wakeup-t hw-lost-wakeup-d" xmlns="http://www.w3.org/2000/svg">
+<title id="hw-lost-wakeup-t">Clearing last can lose a wakeup</title>
+<desc id="hw-lost-wakeup-d">The handler finds the FIFO empty at 4, a byte arrives at 6 and raises the interrupt, the handler clears the interrupt at 8 and leaves at 10. From then on a byte waits with no interrupt pending.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="0" y="0" width="760" height="234" fill="#fff"/>
+<line class="guide" x1="344.0" y1="31" x2="344.0" y2="202"/>
+<line class="guide" x1="232.0" y1="31" x2="232.0" y2="202"/>
+<text class="num" x="108" y="18" text-anchor="end">time (steps)</text>
+<text class="num" x="120.0" y="18" text-anchor="middle">0</text>
+<line class="axis" x1="120.0" y1="24" x2="120.0" y2="31"/>
+<text class="num" x="232.0" y="18" text-anchor="middle">4</text>
+<line class="axis" x1="232.0" y1="24" x2="232.0" y2="31"/>
+<text class="num" x="288.0" y="18" text-anchor="middle">6</text>
+<line class="axis" x1="288.0" y1="24" x2="288.0" y2="31"/>
+<text class="num" x="344.0" y="18" text-anchor="middle">8</text>
+<line class="axis" x1="344.0" y1="24" x2="344.0" y2="31"/>
+<text class="num" x="400.0" y="18" text-anchor="middle">10</text>
+<line class="axis" x1="400.0" y1="24" x2="400.0" y2="31"/>
+<text class="num" x="680.0" y="18" text-anchor="middle">20</text>
+<line class="axis" x1="680.0" y1="24" x2="680.0" y2="31"/>
+<line class="axis" x1="120" y1="31" x2="680.0" y2="31"/>
+<text class="" x="108" y="63.0" text-anchor="end">Handler</text>
+<line class="axis" x1="120" y1="70" x2="680" y2="70"/>
+<rect class="blank" x="176" y="46" width="224" height="24"/>
+<rect class="bar" x="176" y="46" width="224" height="24"/>
+<text class="" x="108" y="123.0" text-anchor="end">Byte waits</text>
+<path class="wave" d="M120.0 130H284.0L292.0 106H680.0"/>
+<text class="" x="108" y="183.0" text-anchor="end">Interrupt</text>
+<path class="wave" d="M120.0 190H284.0L292.0 166H340.0L348.0 190H680.0"/>
+<line class="dimline" x1="344.0" y1="222" x2="680.0" y2="222"/>
+<line class="dimline" x1="344.0" y1="217" x2="344.0" y2="227"/>
+<line class="dimline" x1="680.0" y1="217" x2="680.0" y2="227"/>
+<path class="dot" d="M344 222 L353 218.2 L353 225.8 Z"/>
+<path class="dot" d="M680 222 L671 225.8 L671 218.2 Z"/>
+<text class="num" x="512.0" y="214" text-anchor="middle">nobody comes for the byte</text>
+</svg>

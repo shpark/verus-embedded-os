@@ -26,12 +26,13 @@ QEMU machine for the target. Build each board with its own `--target-dir`, since
 share a target. A new CPU family also needs a module in `arch/`, and its target in
 `rust-toolchain.toml`, `.cargo/config.toml`, `scripts/run-qemu.sh` and `scripts/check.sh`.
 
-| Target | Machine (QEMU) | Status |
+| Target | Machine | Status |
 |---|---|---|
-| RV32IMAC | `virt` | works |
-| RV64IMAC | `virt` | works |
-| arm64 (EL1 and EL0) | `virt` | works |
-| Armv8-M Mainline (Secure) | `mps2-an505` | works |
+| RV32IMAC | QEMU `virt` | works |
+| RV32IMAC | ESP32-C6, on the chip | works from RAM; starting from flash is untested |
+| RV64IMAC | QEMU `virt` | works |
+| arm64 (EL1 and EL0) | QEMU `virt` | works |
+| Armv8-M Mainline (Secure) | QEMU `mps2-an505` | works |
 
 `kernel-core` must stay free of `target_arch` and of assumptions about the
 size of `usize`; the proofs then hold for 32-bit and 64-bit targets.

@@ -95,6 +95,7 @@ extern "C" fn board_abort() -> ! {
 pub mod uart {
     use super::*;
     pub(super) const FIFO: usize = 0x6000_0000;
+    const INT_RAW: usize = FIFO + 0x04;
     const INT_ENABLE: usize = FIFO + 0x0C;
     const INT_CLEAR: usize = FIFO + 0x10;
     const CLOCK_DIVIDER: usize = FIFO + 0x14;
@@ -115,6 +116,8 @@ pub mod uart {
     const CONF0_FIFO_CLOCK: u32 = 1 << 20;
     /// The interrupt for this many bytes received. The threshold is in CONF1.
     const INT_RX: u32 = 1;
+    const INT_OVERFLOW: u32 = 1 << 4;
+    const CONF0_RX_RESET: u32 = 1 << 22;
     pub(super) const FIFO_SIZE: u32 = 128;
     const SOURCE: usize = 43;
     pub const RX_IRQ: usize = 10;
@@ -138,6 +141,11 @@ pub mod uart {
         set(CLOCK_DIVIDER, DIVIDER / 16 | (DIVIDER % 16) << 20);
         set(CONF0, CONF0_8N1 | CONF0_FIFO_CLOCK);
         set(CONF1, 1);
+        update();
+    }
+
+    /// Settings take effect only after this.
+    unsafe fn update() {
         set(UPDATE, 1);
         while get(UPDATE) != 0 {}
     }
@@ -156,7 +164,18 @@ pub mod uart {
         // byte that comes afterwards is not cleared with it.
         unsafe {
             set(INT_CLEAR, INT_RX);
-            (get(STATUS) & 0xff != 0).then(|| get(FIFO) as u8)
+            if get(STATUS) & 0xff != 0 {
+                return Some(get(FIFO) as u8);
+            }
+            // Once the FIFO has overflowed, it returns old bytes until it is reset.
+            if get(INT_RAW) & INT_OVERFLOW != 0 {
+                set(CONF0, CONF0_8N1 | CONF0_FIFO_CLOCK | CONF0_RX_RESET);
+                update();
+                set(CONF0, CONF0_8N1 | CONF0_FIFO_CLOCK);
+                update();
+                set(INT_CLEAR, INT_OVERFLOW);
+            }
+            None
         }
     }
 }
@@ -165,7 +184,7 @@ pub mod irq {
     //! The matrix routes each source to a line of the CPU, whose number is the cause of
     //! the trap. The manual describes the line registers at 0x600C5000, but those have no
     //! effect (tried on revision v0.1). These do, and Espressif's own software uses them.
-    //! Lines 0, 3, 4 and 7 belong to a timer in the CPU, which is not used. The ROM
+    //! Lines 0, 3, 4 and 7 are the CPU's own, for software and its timer, which is not used. The ROM
     //! uses 1 and 5, so the lines below are others.
     use super::*;
     const MATRIX: usize = 0x6001_0000;
@@ -260,7 +279,9 @@ pub mod timer {
     /// Call only from the timer interrupt.
     pub unsafe fn ack() -> bool {
         let due = get(INT_RAW) & 1 != 0;
-        set(INT_CLEAR, 1);
+        if due {
+            set(INT_CLEAR, 1); // only what was seen, or a tick could get lost
+        }
         due
     }
 }

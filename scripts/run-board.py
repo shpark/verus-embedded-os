@@ -6,9 +6,10 @@ usage: run-board.py [<board>] <elf>     the board may also come from BOARD
 
 QEMU_TIMEOUT (seconds, without loading) and QEMU_STDIN (forward stdin) are as for
 run-qemu.sh, so that this can be the runner of qemu-test.py, with --jobs 1.
-BOARD_PORT overrides the serial port. Exit status 124 means timeout, 125 that
-loading failed, and 3 that the chip has reset. Flash is never written. The ESP32
-needs a Python that has esptool, and the Pico 2 needs picotool: see board_pico2.py.
+A task can print that last line too, so this trusts the image. BOARD_PORT overrides
+the serial port. Exit status 124 means timeout, 125 that loading failed, and 3 that
+the chip has reset. Flash is never written. The ESP32 needs a Python that has
+esptool, and the Pico 2 needs picotool: see board_pico2.py.
 """
 
 import contextlib
@@ -77,7 +78,7 @@ def run(port, timeout, forward):
             os.write(1, data)
             seen += data
             if last := LAST_LINE.search(seen):
-                return int(last[1])
+                return min(int(last[1]), 255)  # more would wrap around, perhaps to 0
             if RESET in seen:
                 print("\nrun-board: the chip has reset", file=sys.stderr)
                 return 3
@@ -89,7 +90,8 @@ def main():
     if len(args) == 1 and "BOARD" in os.environ:
         args.insert(0, os.environ["BOARD"])
     if len(args) != 2 or args[0] not in BOARDS or not os.path.isfile(args[1]):
-        sys.exit(__doc__)
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
     load, port = BOARDS[args[0]]
     # Loading tools chat on stdout, which is for the output of the board.
     try:

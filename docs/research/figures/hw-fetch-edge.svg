@@ -1,0 +1,48 @@
+<svg width="673" height="283" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -34 673 283" role="img" aria-labelledby="hw-fetch-edge-t hw-fetch-edge-d" xmlns="http://www.w3.org/2000/svg">
+<title id="hw-fetch-edge-t">One region edge, as proven and as built</title>
+<desc id="hw-fetch-edge-d">Memory with kernel memory below the code of a task and a stack above it. The rule in the proof lets the task execute exactly the code. The RTL of the RP2350 also lets it execute a 16-bit instruction in the last two bytes below the code, and refuses one in the last two bytes of the code.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="-8" y="-34" width="673" height="283" fill="#fff"/>
+<text class="name" x="75" y="-14" text-anchor="middle">Rule in the proof</text>
+<text class="name" x="405" y="-14" text-anchor="middle">RTL of the RP2350</text>
+<rect class="wave" x="0" y="0" width="150" height="60"/>
+<text x="75" y="35" text-anchor="middle">Stack</text>
+<rect class="wave" x="0" y="180" width="150" height="60"/>
+<text x="75" y="222" text-anchor="middle">Other memory</text>
+<rect class="wave" x="330" y="0" width="150" height="60"/>
+<text x="405" y="35" text-anchor="middle">Stack</text>
+<rect class="wave" x="330" y="180" width="150" height="60"/>
+<text x="405" y="222" text-anchor="middle">Other memory</text>
+<rect class="bar" x="0" y="60" width="150" height="120"/>
+<text x="75" y="125" text-anchor="middle">Code</text>
+<rect class="wave" x="330" y="60" width="150" height="16"/>
+<rect class="bar" x="330" y="76" width="150" height="104"/>
+<text x="405" y="133" text-anchor="middle">Code</text>
+<rect class="bar" x="330" y="180" width="150" height="16"/>
+<path class="guide" fill="none" d="M 150 60 L 330 60"/>
+<path class="guide" fill="none" d="M 150 180 L 330 180"/>
+<text x="494" y="73" text-anchor="start">last 2 bytes: refused</text>
+<text x="494" y="193" text-anchor="start">2 bytes below: allowed</text>
+</svg>

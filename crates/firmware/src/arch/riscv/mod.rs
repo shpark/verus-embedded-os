@@ -119,22 +119,24 @@ unsafe fn protect(regions: &[(Range, Access); 4]) {
     let [p, q, r, s, t] = entries.config;
     let config = u64::from_le_bytes([p, q, r, s, t, 0, 0, 0]);
     let mut found = [0usize; 5];
-    let (low, high): (usize, usize);
+    let (low, high, others): (usize, usize, usize);
     asm!("csrw pmpaddr0, {}", "csrw pmpaddr1, {}", "csrw pmpaddr2, {}", "csrw pmpaddr3, {}", "csrw pmpaddr4, {}",
         in(reg) a, in(reg) b, in(reg) c, in(reg) d, in(reg) e);
     #[cfg(target_pointer_width = "64")]
-    asm!("csrw pmpcfg0, {0}", "csrw pmpcfg2, zero", "csrr {0}, pmpcfg0", "li {1}, 0",
-        inout(reg) config as usize => low, out(reg) high);
+    asm!("csrw pmpcfg0, {0}", "csrw pmpcfg2, zero", "csrr {0}, pmpcfg0", "li {1}, 0", "csrr {2}, pmpcfg2",
+        inout(reg) config as usize => low, out(reg) high, out(reg) others);
     #[cfg(target_pointer_width = "32")]
     asm!("csrw pmpcfg0, {0}", "csrw pmpcfg1, {1}", "csrw pmpcfg2, zero", "csrw pmpcfg3, zero", "csrr {0}, pmpcfg0", "csrr {1}, pmpcfg1",
-        inout(reg) config as usize => low, inout(reg) (config >> 32) as usize => high);
+        "csrr {2}, pmpcfg2", "csrr {3}, pmpcfg3", "or {2}, {2}, {3}",
+        inout(reg) config as usize => low, inout(reg) (config >> 32) as usize => high, out(reg) others, out(reg) _);
     asm!("csrr {}, pmpaddr0", "csrr {}, pmpaddr1", "csrr {}, pmpaddr2", "csrr {}, pmpaddr3", "csrr {}, pmpaddr4",
         out(reg) found[0], out(reg) found[1], out(reg) found[2], out(reg) found[3], out(reg) found[4]);
     // Entries may be locked, or the chip may lack what we use. Some chips clear
     // the bits below their smallest region, which say nothing.
     let same = found.iter().zip(&entries.addr).all(|(found, wanted)| found | 3 == wanted | 3);
     let config_found = low as u64 | (high as u64) << 32;
-    assert!(same && config_found == config, "PMP: {found:x?} {config_found:#x}");
+    let ours = same && config_found == config;
+    assert!(ours && (others == 0 || pmp::DENY_REST), "PMP: {found:x?} {config_found:#x} {others:#x}");
 }
 
 /// # Safety

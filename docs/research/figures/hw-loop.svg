@@ -1,0 +1,54 @@
+<svg width="687" height="251" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-38 -8 687 251" role="img" aria-labelledby="hw-loop-t hw-loop-d" xmlns="http://www.w3.org/2000/svg">
+<title id="hw-loop-t">How rule and chip are kept together</title>
+<desc id="hw-loop-d">A cycle of three parts. The rule is used by the Verus proof about the driver. The same rule is run as a program that predicts what the chip does. Random tests on the RTL and on the boards are compared with the prediction. A difference changes the rule, and the proof is run again.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="-38" y="-8" width="687" height="251" fill="#fff"/>
+<rect class="wave" x="0" y="60" width="130" height="56"/>
+<text class="name" x="65" y="84" text-anchor="middle">Rule</text>
+<text x="65" y="102" text-anchor="middle">one source</text>
+<rect class="bar" x="220" y="0" width="170" height="56"/>
+<text class="name" x="305" y="24" text-anchor="middle">Proof</text>
+<text x="305" y="42" text-anchor="middle">for all runs</text>
+<rect class="wave" x="220" y="120" width="170" height="56"/>
+<text class="name" x="305" y="144" text-anchor="middle">Prediction</text>
+<text x="305" y="162" text-anchor="middle">rule as a program</text>
+<rect class="wave" x="480" y="0" width="160" height="56"/>
+<text class="name" x="560" y="24" text-anchor="middle">Driver</text>
+<text x="560" y="42" text-anchor="middle">runs on the chip</text>
+<rect class="wave" x="480" y="120" width="160" height="56"/>
+<text class="name" x="560" y="144" text-anchor="middle">Comparison</text>
+<text x="560" y="162" text-anchor="middle">RTL, boards</text>
+<path class="wave" fill="none" d="M 65 60 L 65 28 L 214 28"/>
+<path class="dot" d="M220 28 L211 31.8 L211 24.2 Z"/>
+<path class="wave" fill="none" d="M 65 116 L 65 148 L 214 148"/>
+<path class="dot" d="M220 148 L211 151.8 L211 144.2 Z"/>
+<path class="wave" fill="none" d="M 390 28 L 474 28"/>
+<path class="dot" d="M480 28 L471 31.8 L471 24.2 Z"/>
+<path class="wave" fill="none" d="M 390 148 L 474 148"/>
+<path class="dot" d="M480 148 L471 151.8 L471 144.2 Z"/>
+<path class="wave second" fill="none" d="M 560 176 L 560 210 L -30 210 L -30 88 L -6 88"/>
+<path class="dot" d="M0 88 L-9 91.8 L-9 84.2 Z"/>
+<text x="265" y="230" text-anchor="middle">a difference corrects the rule</text>
+</svg>
