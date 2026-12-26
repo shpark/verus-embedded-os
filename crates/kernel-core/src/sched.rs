@@ -76,10 +76,16 @@ impl State {
         &&& forall|i: int| 0 <= i < self.prio.len() ==> 0 <= #[trigger] self.prio[i] < NUM_PRIORITIES
         &&& forall|i: int| 0 <= i < self.sleep.len() ==> 0 <= #[trigger] self.sleep[i]
         &&& queue_ok(self.queue, self.sleep)
-        &&& self.prio[IDLE as int] == 0
+        &&& forall|i: int| 0 <= i < self.prio.len() ==> (#[trigger] self.prio[i] == 0 <==> i == IDLE)
         &&& self.sleep[IDLE as int] == 0
         &&& 0 <= self.current < self.prio.len()
         &&& self.sleep[self.current] == 0
+    }
+
+    /// The current task is the scheduler's choice. Holds whenever a task runs,
+    /// but not while tasks are being added.
+    pub open spec fn dispatched(self) -> bool {
+        self.wf() && is_first_highest(self.queue, self.prio, self.current)
     }
 
     pub open spec fn without_current(self) -> Seq<int> {
@@ -92,6 +98,9 @@ impl State {
 }
 
 /// The transition relation: `post` follows from `pre` on `event`.
+///
+/// Unless it sleeps, the running task goes to the back of the queue. Tasks
+/// that wake on a tick go ahead of it, since its time slice is over.
 pub open spec fn next(pre: State, event: Event, post: State) -> bool {
     &&& post.prio == pre.prio
     &&& post.sleep == if event is Tick {
@@ -102,7 +111,7 @@ pub open spec fn next(pre: State, event: Event, post: State) -> bool {
         pre.sleep
     }
     &&& post.queue == if event is Tick {
-        pre.without_current().push(pre.current) + woken(pre.sleep, pre.sleep.len() as int)
+        (pre.without_current() + woken(pre.sleep, pre.sleep.len() as int)).push(pre.current)
     } else if pre.sleeps(event) {
         pre.without_current()
     } else {
@@ -129,6 +138,23 @@ pub proof fn chosen_is_ready_and_highest(pre: State, event: Event, post: State)
         assert(post.queue.contains(t));
         let j = choose|j: int| 0 <= j < post.queue.len() && post.queue[j] == t;
         assert(post.prio[post.queue[j]] <= post.prio[post.current]);
+    }
+}
+
+/// The idle task runs only when every other task sleeps.
+pub proof fn idle_runs_last(s: State)
+    requires
+        s.dispatched(),
+        s.current == IDLE,
+    ensures
+        forall|t: int| 0 < t < s.prio.len() ==> #[trigger] s.sleep[t] > 0,
+{
+    assert forall|t: int| 0 < t < s.prio.len() implies #[trigger] s.sleep[t] > 0 by {
+        if s.sleep[t] == 0 {
+            assert(s.queue.contains(t));
+            let j = choose|j: int| 0 <= j < s.queue.len() && s.queue[j] == t;
+            assert(s.prio[s.queue[j]] <= s.prio[s.current]);
+        }
     }
 }
 
@@ -241,6 +267,11 @@ impl Kernel {
         self.sizes_ok() && self.view().wf()
     }
 
+    /// Required to run tasks: established by `start`, preserved by `step`.
+    pub open spec fn dispatched(self) -> bool {
+        self.sizes_ok() && self.view().dispatched()
+    }
+
     /// A kernel with only the idle task.
     pub fn new() -> (k: Kernel)
         ensures
@@ -318,9 +349,8 @@ impl Kernel {
         requires
             old(self).wf(),
         ensures
-            final(self).wf(),
+            final(self).dispatched(),
             final(self).view() == (State { current: r.index as int, ..old(self).view() }),
-            is_first_highest(final(self).view().queue, final(self).view().prio, r.index as int),
             r.wf(),
     {
         self.dispatch()
@@ -329,25 +359,35 @@ impl Kernel {
     /// Handle one kernel entry and return the task to resume.
     pub fn step(&mut self, event: Event) -> (r: TaskId)
         requires
-            old(self).wf(),
+            old(self).dispatched(),
         ensures
-            final(self).wf(),
+            final(self).dispatched(),
             next(old(self).view(), event, final(self).view()),
             r.wf(),
             r.index == final(self).view().current,
     {
         let ghost pre = self.view();
         let current = self.current;
-        proof {
-            assert(pre.queue.contains(pre.current));
+        if let Event::Tick = event {
+            self.wake();
         }
+        let ghost mid = self.view();
         let k = self.position_of_current();
         proof {
-            assert(pre.queue.index_of(pre.current) == k);
-            lemma_remove(pre.queue, k as int);
+            // The running task keeps its place in the queue while others wake.
+            assert(pre.queue.contains(pre.current));
+            let k0 = pre.queue.index_of(pre.current);
+            assert(mid.queue[k0] == pre.current);
+            assert(k0 == k);
+            lemma_remove(mid.queue, k as int);
         }
         self.remove_at(k);
         let ghost removed = self.view().queue;
+        proof {
+            if event is Tick {
+                assert(removed =~= pre.without_current() + woken(pre.sleep, pre.sleep.len() as int));
+            }
+        }
         match event {
             Event::Sleep(ticks) if ticks > 0 && current != IDLE => {
                 self.sleep[current] = ticks;
@@ -363,9 +403,6 @@ impl Kernel {
                 proof {
                     lemma_push(removed, pre.current);
                     assert(queue_ok(self.view().queue, self.view().sleep));
-                }
-                if let Event::Tick = event {
-                    self.wake();
                 }
             },
         }

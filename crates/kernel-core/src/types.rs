@@ -6,7 +6,8 @@ verus! {
 /// Size of the static task table.
 pub const MAX_TASKS: usize = 8;
 
-/// Number of priority levels. A larger value means more urgent.
+/// Number of priority levels, including level 0, which only the idle task has.
+/// A larger value means more urgent.
 pub const NUM_PRIORITIES: usize = 8;
 
 /// Index into the task table.
@@ -33,7 +34,7 @@ impl TaskId {
     }
 }
 
-/// Fixed task priority.
+/// Fixed priority of a user task: 1 to `NUM_PRIORITIES - 1`.
 #[derive(Clone, Copy)]
 pub struct Priority {
     pub level: usize,
@@ -41,15 +42,15 @@ pub struct Priority {
 
 impl Priority {
     pub open spec fn wf(self) -> bool {
-        self.level < NUM_PRIORITIES
+        0 < self.level < NUM_PRIORITIES
     }
 
     pub fn new(level: usize) -> (r: Option<Priority>)
         ensures
-            r.is_some() <==> level < NUM_PRIORITIES,
+            r.is_some() <==> 0 < level < NUM_PRIORITIES,
             r.is_some() ==> r.unwrap().wf() && r.unwrap().level == level,
     {
-        if level < NUM_PRIORITIES {
+        if 0 < level && level < NUM_PRIORITIES {
             Some(Priority { level })
         } else {
             None

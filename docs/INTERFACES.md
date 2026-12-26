@@ -39,7 +39,7 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
   atomic transition: `(state, event) -> (state, next task)`.
 - On Armv8-M, SVC, SysTick and PendSV must share one priority to keep this true.
 - `MAX_TASKS` static task slots, no heap. Task 0 is the idle task.
-- A larger priority value is more urgent.
+- A larger priority value is more urgent. Level 0 belongs to the idle task alone.
 
 ## Scheduler (`kernel_core::sched`)
 
@@ -53,7 +53,8 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
 - the chosen task is ready, no ready task outranks it, and it is the first of
   its priority in the FIFO ready queue
 - every event except a sleep moves the running task to the back of the queue,
-  so tasks of one priority take turns
+  behind any task that woke on the same tick, so tasks of one priority take turns
+- the idle task runs only when every other task sleeps
 - a sleep of `n` ticks ends on exactly the `n`th tick
 
 ## Workflow
