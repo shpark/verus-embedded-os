@@ -143,8 +143,11 @@ QEMU_TIMEOUT=60 scripts/run-board.py pico2 target/pico2-usb/thumbv8m.main-none-e
 ```
 
 It then goes on without a reader, until the next `run-board.py` stops it or the power goes.
-In the test suite too: it is the one scenario after which the board does not go back to
-BOOTSEL by itself. For the ESP32-C6, name that board and its image.
+For the ESP32-C6, name that board and its image.
+
+The test suite leaves it out unless you add `--scenario blinky`. It never ends, so the test
+watches it for 5 seconds from its first line, and then stops the runner. The lines must alternate, with
+no long gap. Afterwards a Pico 2 does not go back to BOOTSEL by itself.
 
 From flash, the board also starts it whenever it gets power. **This replaces the program in
 flash**, so save all of flash first. On a Pico 2 (not the W, whose LED is on the radio chip)

@@ -76,16 +76,44 @@
   {
     "name": "blinky",
     "image": "blinky",
-    "description": "The sample that switches the LED, which never ends: only its text is checked.",
-    "enabled_by_default": true,
-    "expected_exit": 124,
-    "timeout": 5,
+    "description": "The sample that switches the LED, and never ends. Only its text is checked, for a few seconds.",
+    "enabled_by_default": false,
+    "timeout": 30,
+    "watch": {
+      "lines": [
+        "blinky: on",
+        "blinky: off"
+      ],
+      "seconds": 5,
+      "gap": 1.5
+    },
     "must_not_contain": [
       "PANIC",
       "FAULT"
+    ]
+  },
+  {
+    "name": "kernel-overflow",
+    "image": "kernel_overflow",
+    "description": "An interrupt handler overflows the stack of the kernel. Armv8-M stops it at the end of the stack.",
+    "enabled_by_default": true,
+    "targets": [
+      "thumbv8m"
+    ],
+    "expected_exit": 1,
+    "timeout": 10,
+    "dialogue": [
+      [
+        "kernel-overflow: ready",
+        "x"
+      ]
+    ],
+    "must_not_contain": [
+      "kernel-overflow: used",
+      "FAIL"
     ],
     "must_contain": [
-      "(blinky: on\\nblinky: off\\n){4}"
+      "PANIC in the kernel: .*\\nstack overflow: exception=6 "
     ]
   },
   {

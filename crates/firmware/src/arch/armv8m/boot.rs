@@ -30,6 +30,8 @@ vectors:
     .thumb_func
 _start:
     cpsid i
+    ldr r0, =__stack_bottom     @ below are variables of the kernel
+    msr msplim, r0
     ldr r0, =__data_start       @ copy .data from its load address
     ldr r1, =__data_end
     ldr r2, =__data_load
@@ -52,8 +54,10 @@ _start:
     .globl fault_entry
     .type fault_entry, %function
     .thumb_func
-fault_entry:
+fault_entry:                    @ the stack may be full, so start afresh: nothing returns
     cpsid i
+    ldr r0, =__stack_top
+    msr msp, r0
     bl kernel_fault
     .ltorg
 "#

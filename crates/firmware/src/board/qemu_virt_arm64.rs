@@ -1,7 +1,7 @@
 //! QEMU `virt` for arm64: PL011 UART, GICv2, EL1 physical timer.
 #[path = "semihosting.rs"]
 mod semihosting;
-pub use semihosting::exit;
+pub use semihosting::{exit, exit as crash};
 #[path = "pl011.rs"]
 pub mod uart;
 pub use uart::putc;

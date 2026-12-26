@@ -6,6 +6,8 @@
 pub mod arch;
 pub mod board;
 pub mod console;
+#[cfg_attr(not(any(board = "esp32c6", feature = "pico2-flash")), allow(dead_code))]
+mod crash;
 pub mod sync;
 pub mod tasks;
 
@@ -71,5 +73,5 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
     arch::mask_interrupts();
     println!("PANIC in the kernel: {info}");
-    board::exit(1)
+    board::crash(1)
 }

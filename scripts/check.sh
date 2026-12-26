@@ -71,6 +71,8 @@ firmware() {
         { scripts/qemu-test.py --elf-dir "target/$t/debug" && scripts/qemu-test.py --elf-dir "target/$t/release"
         } >"$logs/$t" 2>&1 & pids+=($!)
     done
+    # The only run of the sample that never ends.
+    scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" --scenario blinky || return 1
     # A core like those of microcontrollers.
     targets+=(small-rv32)
     QEMU_CPU=small scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" >"$logs/small-rv32" 2>&1 & pids+=($!)
@@ -95,7 +97,10 @@ firmware() {
     return $rc
 }
 
-harness() { scripts/qemu-test.py --self-test; }
+harness() {
+    scripts/qemu-test.py --self-test || return 1
+    rustc --edition 2021 --test -o "$logs/crash-test" tests/crash.rs && "$logs/crash-test" -q
+}
 
 # The USB console of the Pico 2, against a model of the controller.
 usb() { scripts/usb-test.sh; }

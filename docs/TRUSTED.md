@@ -63,7 +63,9 @@ Not covered:
 - Damage within the rights of a task. Any task can write the variables of the
   application, use every kernel object, print, switch the LED, and shut the system down. The
   idle task and interrupt handlers are privileged.
-- Overflow of the kernel's own stack, which has no guard.
+- Overflow of the kernel's own stack, which has no guard except on Armv8-M. There the CPU
+  stops it (MSPLIM), and the kernel reports a crash.
+- What a crash of the kernel leaves behind. A program in flash starts again, and no task is told.
 - Errors that the memory system reports late, such as SError on arm64. They stop the system.
 - Erratum CPU-863 of the ESP32-C6: a misaligned load from code or constants, followed by a store,
   can count as a fault. It stops the task although it did nothing wrong. Compiled Rust should

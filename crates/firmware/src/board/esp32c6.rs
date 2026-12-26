@@ -102,10 +102,38 @@ pub fn exit(code: u16) -> ! {
     }
 }
 
+/// Started from flash, start again. Loaded into RAM by a PC, stop: after a reset, the ROM would
+/// wait for the PC.
+pub fn crash(code: u16) -> ! {
+    /// How the pins were at the last reset. GPIO9 was high if the ROM started from flash.
+    const STRAPPING: usize = 0x6009_1038;
+    const GPIO9: u32 = 1 << 3;
+    /// `LP_AON_STORE2`. It survives the reset below. ESP-IDF keeps a time there, the ROM nothing.
+    const KEPT: usize = 0x600B_1008;
+    const LP_AON_SYS_CFG: usize = 0x600B_1034;
+    /// The bit next to it would make the ROM wait for a PC.
+    const RESET_SYSTEM: u32 = 1 << 31;
+    // SAFETY: fixed registers. Nothing else runs any more.
+    unsafe {
+        if get(STRAPPING) & GPIO9 != 0 {
+            let next = crate::crash::next(get(KEPT), crate::tasks::uptime());
+            set(KEPT, next.unwrap_or(0));
+            if next.is_some() {
+                uart::flush();
+                set(LP_AON_SYS_CFG, RESET_SYSTEM);
+                loop {
+                    core::hint::spin_loop();
+                }
+            }
+        }
+    }
+    exit(code)
+}
+
 /// After a fault while reporting a fault.
 #[no_mangle]
 extern "C" fn board_abort() -> ! {
-    exit(2)
+    crash(2)
 }
 
 /// UART0, and receiving on it by interrupt.

@@ -36,6 +36,8 @@ pub fn exit(code: u16) -> ! {
     }
 }
 
+pub use exit as crash;
+
 /// After a fault while reporting a fault.
 #[no_mangle]
 extern "C" fn board_abort() -> ! {
