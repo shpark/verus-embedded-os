@@ -1,7 +1,7 @@
 # Verifying the hardware-facing layer
 
 Research notes of 2026-12-26, on `efd17f7`. Marks: **[M]** measured on our
-ESP32-C6 (revision v0.1), **[S]** simulated by
+boards, an ESP32-C6 (revision v0.1) and a Pico 2 (RP2350, version 2), **[S]** simulated by
 us, **[P]** proven by us, **[R]** read in the cited source, **[J]** our judgement.
 
 ## Answer
@@ -11,10 +11,10 @@ words for the PMP and MPU registers, are proven too. Drivers, the interrupt cont
 timer, the trap glue, boot and the register writes themselves are only tested: about 1,660 lines.
 
 Is the rest worth tackling? **Yes, but the hard part is not the proof.** It is to know what the
-chip does. We found one place where the logic of the RP2350 breaks a rule that our isolation proof
+chip does. We found one place where the RP2350 breaks a rule that our isolation proof
 assumes, and one where the registers in the ESP32-C6 manual delivered no interrupt. A proof from
-the manuals would have found neither. And the first run on a board showed that our own model of a UART
-was wrong. So the order is:
+the manuals would have found neither. And the first run on an ESP32-C6 showed that our own model of a
+UART was wrong. So the order is:
 
 1. Test the rules that we assume about the hardware, against RTL and boards.
 2. Prove that the right protection registers are in force whenever a task runs.
@@ -27,7 +27,7 @@ Leave clocks, pads, boot ROMs and the exit path to tests.
 
 Grey: proven. The proofs use the rules, so with a wrong rule they say nothing about the chip.
 
-## Case 1: RP2350, a rule that the logic breaks
+## Case 1: RP2350, a rule that the chip breaks
 
 `protect.rs` assumes that the lowest PMP entry that matches an address decides (`Pmp::allows`).
 From this it proves that a task can do what its regions permit, and nothing else. The proof is
@@ -48,16 +48,24 @@ with that RTL near the edges of 20,000 random layouts, 2,000,000 addresses:
 | 16-bit fetch, the logic allows more | 31,532 |
 | 16-bit fetch, the logic allows less | 300 |
 
-- **Effect:** the PMP permits a task to run one 16-bit instruction in the two bytes below its code. It
-  refuses the last two bytes of code if a stack follows directly. [J] The harm is small, and the present
+[M] The chip does the same. We let user mode execute one instruction at each place
+([log](../experimental/pmp-rtl/pico2/result.txt), and two more runs printed the same):
+
+| Fetch of a 16-bit instruction | Our rule | RP2350 | ESP32-C6 |
+|---|---|---|---|
+| 2 bytes below the code | refused | **runs** | refused |
+| Start of the code | runs | runs | runs |
+| Last 2 bytes of the code, stack above | runs | **refused** | runs |
+| Stack | refused | refused | refused |
+
+- **Effect:** a task can run one 16-bit instruction in the two bytes below its code. It cannot run the
+  last two bytes of code if a stack follows directly. [J] The harm is small, and the present
   layout for the Pico 2 has no kernel memory below the code.
 - **Why nobody noticed:** no test tried a fetch right at an edge, and reading the registers back
   shows nothing.
-- **Other chips:** [M] the PMP of the ESP32-C6 follows our rule at both edges.
-- **What it is not:** seen on an RP2350. We ran the PMP module of the version that Hazard3's
-  documentation names for the RP2350, not the whole core.
 - **Fix:** put the real rule for fetches into `protect.rs`, demand a guard of two bytes in `Layout`, and
-  prove isolation again with both. `TRUSTED.md` will list the difference until then.
+  prove isolation again with both. Until then `TRUSTED.md` lists the difference, and the linker script
+  keeps kernel memory away from there.
 
 The same chip also has the read and execute bits of the PMP swapped (erratum RP2350-E6). [R] The
 [commit that fixed it](https://github.com/Wren6991/Hazard3/commit/7d37029) says that the header of
@@ -123,9 +131,9 @@ What it does not say:
   at the threshold, and in another that it comes above it. Neither chip's manual says clearly whether
   a cleared interrupt comes back while bytes wait. The model leaves this open, so the proof holds for both.
 
-### What the board said
+### What the ESP32-C6 said
 
-[M] We ran the same clauses against the ESP32-C6: 100,000 random operations, 40,457 bytes ([log](../experimental/uart-rx/esp32c6/result.txt)).
+[M] We ran the same clauses against the ESP32-C6: 100,000 random rounds, 40,457 bytes ([log](../experimental/uart-rx/esp32c6/result.txt)).
 Two more runs of the same sequence printed the same.
 
 - **No violation without overflow.** An arrival raised the interrupt, taking a byte did not lower it, and
@@ -133,7 +141,7 @@ Two more runs of the same sequence printed the same.
 - **The interrupt comes back.** Cleared while bytes wait, it was up again in 10,926 of 10,926 cases.
   Also when a byte came between the look and the clear, its interrupt was not lost. So the usual
   mistake above seems harmless on this chip, but arrivals during an access were not tried. The proven
-  order does not depend on it. The UART of the RP2350 is of another kind and has not been tested.
+  order does not depend on it.
 - **The threshold** counts as reached at the number itself, not above it.
 - **The model was wrong about overflow.** We had assumed that a byte that finds the FIFO full
   disappears. In fact wrong bytes came out, as if new ones overwrite those that wait:
@@ -148,7 +156,29 @@ The next byte sent after that came out wrong too. After a reset of the FIFO, byt
 bytes in order whatever happens, was proven and false on this chip. It now holds only without
 overflow. The manual gives 128 bytes for the FIFO, and the chip held 132 in loopback.
 
-Tests for the RP2350 are in [`docs/experimental`](../experimental/README.md).
+### What the RP2350 said
+
+[M] Its UART is an Arm PL011. With its FIFO off it has the threshold of the model, one byte: 100,000 random
+rounds, some of them idle, 16,693 bytes, no violation ([log](../experimental/uart-rx/pico2/result.txt)).
+Two more runs printed the same.
+But where the model leaves the choice to the chip, it chooses the opposite:
+
+| | ESP32-C6 | RP2350, FIFO off, unless noted |
+|---|---|---|
+| After a clear while a byte waits (some clears came twice) | on, 10,926 of 10,926 | **off, 16,488 of 16,488** |
+| Last byte taken, not cleared | stays on | goes off, 8,301 of 8,301 |
+| Too many bytes | wrong bytes come out | extra bytes are lost, the rest is right (FIFO on) |
+
+- **So the lost wakeup is real here.** Look, a byte comes, clear: the byte waited with no interrupt. In
+  the same sequence of steps the ESP32-C6 raised it again. So a driver can pass this test on one chip and
+  leave a byte lying on the other. The proof forbids the order on both.
+- **With the FIFO on, the model does not fit.** The interrupt comes when the FIFO reaches 4 bytes, and
+  after a clear a sixth byte did not raise it again. Fewer bytes need the timeout interrupt, which
+  only shows up if it is enabled.
+- **The driver of the kernel** (`pl011.rs`) uses the FIFO, enables both and never clears by hand. Used
+  this way, 5,000 bursts of 1 to 12 bytes always raised one of the two raw flags, came in
+  order, and left both flags low. This tests the pattern. It is no proof, does not run the kernel's
+  code, and does not show that the interrupt reaches the CPU.
 
 ## What a proof would have caught here
 
@@ -160,7 +190,7 @@ From the history of this repository, and one new finding:
 | ESP32-C6 `timer::ack` read the flag, then always cleared it: an alarm in between was lost. Found by reading in this work, now fixed | Yes, with a device that moves by itself |
 | `putc` looked for room, then wrote; another task could come between (`ba5ff2a`) | Yes |
 | Two faults at once stopped an innocent task (`77d0408`) | Only with pending faults in the model |
-| The NVIC priority was written as a byte; the RP2350 allows only words | Only if the model has access widths |
+| The NVIC priority was written as a byte; the manual of the RP2350 allows only words (on our chip a byte worked) | Only if the model has access widths |
 | Swapped PMP bits, wrong register block, fetch at an edge, FIFO after an overflow | No. The model itself was wrong |
 
 ## What others have done
@@ -236,8 +266,8 @@ is not yet a woken task. Both points are in the text above or in the plan.
 
 ## Not checked
 
-- Case 1 on an RP2350.
 - Case 2 on another revision, or with another source of interrupts.
-- The UART model on the RP2350. The tests are built, but have not run.
+- UARTs with a real line: all tests looped the UART back inside the chip, and
+  arrivals in the middle of an access were not tested.
 - The papers were read in part, for what the table says. Each entry was checked against the paper by
   a second reader.

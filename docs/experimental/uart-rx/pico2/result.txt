@@ -1,0 +1,26 @@
+probe rp2350, version 2
+no FIFO, idle: raw=0 waiting=0
+one byte: raw=1 waiting=1
+cleared while it waits: raw=0, 1 ms later raw=0 waiting=1
+taken, not cleared: raw=0 waiting=0
+empty, then clear: saw 0, left with raw=0 waiting=1
+no FIFO, 2 sent, none taken: overrun=1, got 1
+FIFO, 1 sent: raw=0
+FIFO, 2 sent: raw=0
+FIFO, 3 sent: raw=0
+FIFO, 4 sent: raw=1
+FIFO, 5 sent: raw=1
+FIFO, cleared with 5 waiting: raw=0 timeout=0
+FIFO, one more: raw=0
+FIFO, timeout not enabled, one byte, then silence: timeout=0, cleared, 1 ms later timeout=0 waiting=1
+FIFO, 31 sent, none taken: overrun=0; got 31, wrong 0, last 30; then sent 238, got 238
+FIFO, 32 sent, none taken: overrun=0; got 32, wrong 0, last 31; then sent 238, got 238
+FIFO, 33 sent, none taken: overrun=1; got 32, wrong 0, last 31; then sent 238, got 238
+FIFO, 40 sent, none taken: overrun=1; got 32, wrong 0, last 31; then sent 238, got 238
+FIFO, 100 sent, none taken: overrun=1; got 32, wrong 0, last 31; then sent 238, got 238
+FIFO, timeout enabled, one byte: timeout=1, cleared, 1 ms later timeout=1 waiting=1
+driver: 5000 bursts, 32543 bytes. Bytes wait but no interrupt 0, order 0, interrupt when empty 0
+random: 100000 rounds, 16693 bytes. Violations: arrival without interrupt 0, from nothing 0, order 0, count 0
+random: left open by the model: after a clear with a byte waiting, back 0, not back 16488; after the last byte is taken, stays 0, falls 8301
+NVIC priority 0xff: written as a byte reads 0xf0, as a word reads 0xf0
+done

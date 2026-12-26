@@ -1,0 +1,6 @@
+probe rp2350 hazard3, version 2
+fetch, 2 before code: 16-bit cause 3, 32-bit cause 1
+fetch, start of code: 16-bit cause 3, 32-bit cause 3
+fetch, last 2 of code: 16-bit cause 1, 32-bit cause 1
+fetch, stack: 16-bit cause 1, 32-bit cause 1
+done

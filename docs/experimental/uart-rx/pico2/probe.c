@@ -72,7 +72,53 @@ static void questions(void) {
     int t = raw(TIMEOUT);
     clear();
     busy_wait_ms(1);
-    printf("FIFO, one byte, then silence: timeout=%d, cleared, 1 ms later timeout=%d waiting=%d\n", t, raw(TIMEOUT), waiting());
+    printf("FIFO, timeout not enabled, one byte, then silence: timeout=%d, cleared, 1 ms later timeout=%d waiting=%d\n", t, raw(TIMEOUT), waiting());
+}
+
+// Send more than the FIFO holds. Which bytes come out, and is the next one right?
+static void overflow(void) {
+    static const uint32_t totals[] = {31, 32, 33, 40, 100};
+    for (int i = 0; i < 5; i++) {
+        setup(true);
+        for (uint32_t n = 0; n < totals[i]; n++) send(n);
+        int over = raw(OVERRUN);
+        uint32_t count = 0, wrong = 0, last = 0;
+        while (waiting() && count < 200) {
+            last = take();
+            wrong += last != count++;
+        }
+        send(0xEE);
+        uint32_t next = waiting() ? take() : 0;
+        printf("FIFO, %lu sent, none taken: overrun=%d; got %lu, wrong %lu, last %lu; then sent 238, got %lu\n",
+            totals[i], over, count, wrong, last, next);
+    }
+}
+
+// As board/pl011.rs of the kernel uses it: FIFO on, both interrupts enabled, never cleared
+// by hand, and read until empty. No handler runs here, so only the raw bits are looked at.
+static void driver(uint32_t rounds) {
+    setup(true);
+    u->imsc = UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS;
+    send(1);
+    busy_wait_us(100);
+    int first = raw(TIMEOUT);
+    clear();
+    busy_wait_ms(1);
+    printf("FIFO, timeout enabled, one byte: timeout=%d, cleared, 1 ms later timeout=%d waiting=%d\n", first, raw(TIMEOUT), waiting());
+    setup(true);
+    u->imsc = UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS;
+    uint32_t seed = 0x2545F491, silent = 0, order = 0, stuck = 0, bytes = 0;
+    for (uint32_t i = 0; i < rounds; i++) {
+        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+        uint32_t n = 1 + (seed >> 8) % 12, sent = 0;
+        for (; sent < n; sent++) u->dr = (uint8_t)(bytes + sent);
+        busy_wait_us(10 * n + 60); // the bytes, then more than 32 bit times of silence
+        silent += !raw(RX) && !raw(TIMEOUT);
+        while (waiting()) order += take() != (uint8_t)bytes++;
+        busy_wait_us(1);
+        stuck += raw(RX) || raw(TIMEOUT);
+    }
+    printf("driver: %lu bursts, %lu bytes. Bytes wait but no interrupt %lu, order %lu, interrupt when empty %lu\n", rounds, bytes, silent, order, stuck);
 }
 
 static void conformance(uint32_t rounds) {
@@ -131,6 +177,8 @@ int main(void) {
     sleep_ms(200);
     printf("probe rp2350, version %u\n", rp2350_chip_version());
     questions();
+    overflow();
+    driver(5000);
     conformance(100000);
     priorities();
     printf("done\n");

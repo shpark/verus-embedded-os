@@ -20,7 +20,11 @@ static uint32_t try_at(uint32_t offset, bool wide) {
     if (wide) code[1] = 0x0010;
     __asm__ volatile("fence\n fence.i");
     uint32_t saved = save_and_disable_interrupts();
+    // In U-mode, interrupts would come even so.
+    uint32_t enabled;
+    __asm__ volatile("csrrw %0, mie, zero" : "=r"(enabled));
     uint32_t cause = user_fetch((uint32_t)pages + offset);
+    __asm__ volatile("csrw mie, %0" ::"r"(enabled));
     restore_interrupts(saved);
     return cause;
 }
