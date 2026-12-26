@@ -26,7 +26,8 @@ The proofs assume these are correct:
   - arm64 `virt`: entry at EL1 with the MMU off, UART usable without setup for output,
     and caches that need no invalidation before they are turned on
   - `mps2-an505`: Secure state, 20 MHz system clock
-  - ESP32-C6: 40 MHz crystal, and the pins of UART0 as they are at reset
+  - ESP32-C6: 40 MHz crystal, the pins of UART0 as they are at reset, and that nothing
+    runs on its second, low-power CPU, which the PMP does not limit
 - That nothing gets around the protection of the CPU: no task controls a device that
   can access memory by itself, and the linker script gives no byte two addresses
 
@@ -44,6 +45,9 @@ Not covered:
   interrupt handlers are privileged.
 - Overflow of the kernel's own stack, which has no guard.
 - Errors that the memory system reports late, such as SError on arm64. They stop the system.
+- Erratum CPU-863 of the ESP32-C6: a misaligned load from code or constants, followed by a store,
+  can count as a fault. It stops the task although it did nothing wrong. Compiled Rust should
+  not contain such loads.
 - Side channels, and registers of the CPU that a chip leaves open to tasks. On the ESP32-C6
   these are performance counters, two registers for pins, and those of user-level interrupts,
   which the kernel keeps off. Tasks can pass values to each other through them.
