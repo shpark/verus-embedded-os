@@ -260,7 +260,9 @@ pub mod timer {
     /// Call only from the timer interrupt.
     pub unsafe fn ack() -> bool {
         let due = get(INT_RAW) & 1 != 0;
-        set(INT_CLEAR, 1);
+        if due {
+            set(INT_CLEAR, 1); // only what was seen, or a tick could get lost
+        }
         due
     }
 }

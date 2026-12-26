@@ -97,18 +97,21 @@ fn unknown_call() {
     }
 }
 
-/// Code that just returns, so that only the memory protection can stop it. Nobody
-/// writes it, so an optimised build would put it among the constants.
-#[link_section = ".data"]
-static mut DATA: [u32; 4] = [if cfg!(target_arch = "aarch64") {
+/// Code that just returns, so that only the memory protection can stop it.
+const RETURN: [u32; 4] = [if cfg!(target_arch = "aarch64") {
     0xd65f_03c0
 } else if cfg!(target_arch = "arm") {
     0x4770_4770
 } else {
     0x0000_8067
 }; 4];
+static CONSTANT: [u32; 4] = RETURN;
+/// Nobody writes it, so an optimised build would put it among the constants.
+#[link_section = ".data"]
+static mut DATA: [u32; 4] = RETURN;
+const THUMB: usize = cfg!(target_arch = "arm") as usize;
 
-const ATTACKS: [(&str, fn()); 14] = [
+const ATTACKS: [(&str, fn()); 15] = [
     ("read kernel", || read(&raw const __kernel_start as usize)),
     ("write kernel", || write(&raw const __kernel_start as usize)),
     ("write kernel stack", || write(&raw const __stack_top as usize - 64)),
@@ -116,13 +119,14 @@ const ATTACKS: [(&str, fn()); 14] = [
     ("write stack", || write(VICTIM_STACK.load(Relaxed))),
     ("write code", || write(&raw const __text_start as usize)),
     ("write constants", || write(&raw const __rodata_start as usize)),
-    ("execute data", || execute(&raw const DATA as usize | cfg!(target_arch = "arm") as usize)),
+    ("execute data", || execute(&raw const DATA as usize | THUMB)),
     ("use device", || write(DEVICE)),
     ("privileged instruction", privileged),
     ("panic", || panic!("on purpose")),
     ("unknown system call", unknown_call),
     ("debugger call", debugger_call),
     ("change of state", change_state),
+    ("execute constants", || execute(&raw const CONSTANT as usize | THUMB)),
 ];
 
 fn attack(index: usize) {

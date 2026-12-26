@@ -45,3 +45,14 @@ A scenario can hold a `dialogue`: a list of `[pattern, text]`. Each text is sent
 the guest's console once the output since the previous text matches the pattern.
 
 `scripts/check.sh` runs every default scenario on each supported target.
+
+## On a board
+
+`scripts/run-board.py` loads an image into the RAM of a board and leaves its flash alone.
+It can take the place of QEMU, one scenario at a time. It needs a Python that has `esptool`:
+
+```bash
+cargo build -p firmware --features esp32c6 --target riscv32imac-unknown-none-elf --target-dir target/esp32c6
+BOARD=esp32c6 python scripts/qemu-test.py --runner scripts/run-board.py --jobs 1 \
+    --elf-dir target/esp32c6/riscv32imac-unknown-none-elf/debug
+```

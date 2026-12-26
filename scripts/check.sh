@@ -44,6 +44,9 @@ firmware() {
     local t rc=0 pids=()
     cargo build -q -p firmware --locked "${targets[@]/#/--target=}" || return 1
     cargo build -q -p firmware --locked --release "${targets[@]/#/--target=}" || return 1
+    # Boards only get built here. To test on one, see tests/qemu/README.md.
+    cargo build -q -p firmware --locked --features esp32c6 --target "${targets[0]}" --target-dir target/esp32c6 || return 1
+    kernel_data "target/esp32c6/${targets[0]}/debug/stress" || return 1
     for t in "${targets[@]}"; do
         kernel_data "target/$t/debug/stress" || return 1
         kernel_data "target/$t/release/stress" || return 1
