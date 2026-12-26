@@ -67,6 +67,9 @@ MUTANTS = {
     "stack-of-neighbour": ("memory.rs", "start + self.stack_size }", "start + self.stack_size + self.unit }"),
     "unchecked-overlap": ("memory.rs", " && self.kernel.apart(self.data)", ""),
     "unchecked-stacks": ("memory.rs", "\n            && self.kernel.apart(self.stacks)", ""),
+    "empty-kernel": ("memory.rs", "self.contexts.start < self.contexts.end && self.contexts.end\n            <= self.kernel.end && self.contexts.start % 16", "self.contexts.start % 16"),
+    "misaligned-contexts": ("memory.rs", "\n            <= self.kernel.end && self.contexts.start % 16 == 0", "\n            <= self.kernel.end"),
+    "phantom-result": ("dispatcher.rs", "owed: [false; MAX_TASKS] }, first)", "owed: [false, first.index != 1, false, false, false, false, false, false] }, first)"),
     "result-not-owed": ("dispatcher.rs", "!matches!(event, Event::Yield | Event::Sleep(_) | Event::Stop)", "!matches!(event, Event::Yield | Event::Sleep(_) | Event::Stop | Event::Lock(..))"),
     "result-twice": ("dispatcher.rs", "        self.owed[task.index] = false;\n", ""),
 }

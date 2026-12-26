@@ -41,8 +41,9 @@ pub enum Op {
 
 // ---- Machine model ----------------------------------------------------------
 
-/// What the programs can see of the machine. Memory is addressed in bytes and
-/// accessed in words of `width` bytes.
+/// What the programs can see of the machine. `mem` gives the word of `width`
+/// bytes at each address that is a multiple of `width`. Such words do not
+/// overlap. At other addresses `mem` has no meaning.
 pub ghost struct Machine {
     pub regs: spec_fn(int) -> int,
     pub sys: spec_fn(Sys) -> int,
@@ -53,15 +54,49 @@ pub open spec fn put<K, V>(f: spec_fn(K) -> V, k: K, v: V) -> spec_fn(K) -> V {
     |x: K| if x == k { v } else { f(x) }
 }
 
-/// What one instruction does.
+pub open spec fn address_space(width: int) -> int {
+    if width == 4 {
+        0x1_0000_0000
+    } else {
+        0x1_0000_0000_0000_0000
+    }
+}
+
+/// The address that an instruction uses. Addresses wrap around.
+pub open spec fn address(base: int, slot: int, width: int) -> int {
+    (base + slot * width) % address_space(width)
+}
+
+/// The save area of `size` words at `area` is aligned and does not wrap around.
+/// That it is also memory, and not a hole or a device, is up to the linker script.
+pub open spec fn area_ok(area: int, size: int, width: int) -> bool {
+    &&& is_word(width)
+    &&& 0 <= area
+    &&& area % width == 0
+    &&& area + size * width <= address_space(width)
+}
+
+/// What one instruction does. Nothing is known after a misaligned access.
 pub open spec fn step(m: Machine, op: Op, base: int, width: int) -> Machine {
+    let aligned = match op {
+        Op::Store { slot, .. } | Op::Load { slot, .. } => address((m.regs)(base), slot as int, width) % width == 0,
+        _ => true,
+    };
+    if !aligned {
+        arbitrary()
+    } else {
+        aligned_step(m, op, base, width)
+    }
+}
+
+pub open spec fn aligned_step(m: Machine, op: Op, base: int, width: int) -> Machine {
     match op {
         Op::Store { reg, slot } => Machine {
-            mem: put(m.mem, (m.regs)(base) + slot * width, (m.regs)(reg as int)),
+            mem: put(m.mem, address((m.regs)(base), slot as int, width), (m.regs)(reg as int)),
             ..m
         },
         Op::Load { reg, slot } => Machine {
-            regs: put(m.regs, reg as int, (m.mem)((m.regs)(base) + slot * width)),
+            regs: put(m.regs, reg as int, (m.mem)(address((m.regs)(base), slot as int, width))),
             ..m
         },
         Op::ReadSys { reg, sys } => Machine { regs: put(m.regs, reg as int, (m.sys)(sys)), ..m },
@@ -92,6 +127,15 @@ pub open spec fn same_outside(a: Machine, b: Machine, area: int, size: int, widt
 
 pub open spec fn is_word(width: int) -> bool {
     width == 4 || width == 8
+}
+
+/// The value `v` of word `k`, unless the kernel has replaced it by `patch[k]`.
+pub open spec fn patched(patch: Map<int, int>, k: int, v: int) -> int {
+    if patch.dom().contains(k) {
+        patch[k]
+    } else {
+        v
+    }
 }
 
 // ---- RISC-V and arm64 -------------------------------------------------------
@@ -369,26 +413,28 @@ pub open spec fn after_v8m_restore(m: Machine) -> Machine {
 
 /// A RISC-V task goes on exactly where a trap stopped it. `trap` is the machine
 /// when the save program starts, and `back` when the restore program does, any
-/// time later. All that happened in between must have left the task's save area
-/// alone. The save program itself writes nothing but that area.
-pub proof fn riscv_context_survives(trap: Machine, back: Machine, width: int)
+/// time later. The save program writes nothing but the task's save area, and in
+/// between only the words in `patch` may have changed there. The registers kept in
+/// those words get the new values, and all others are as before. After a call,
+/// `patch` has the results, in words 10 and 11, and the next `pc`. After an
+/// interrupt it is empty.
+pub proof fn riscv_context_survives(trap: Machine, back: Machine, patch: Map<int, int>, width: int)
     requires
-        is_word(width),
+        area_ok((trap.regs)(31), SAVE_AREA as int, width),
         (back.regs)(31) == (trap.regs)(31),
-        forall|k: int| 1 <= k < SAVE_AREA ==> #[trigger] word(back, (back.regs)(31), k, width) == word(
-            after_riscv_save(trap, width),
-            (back.regs)(31),
+        forall|k: int| 1 <= k < SAVE_AREA ==> #[trigger] word(back, (back.regs)(31), k, width) == patched(
+            patch,
             k,
-            width,
+            word(after_riscv_save(trap, width), (back.regs)(31), k, width),
         ),
     ensures
         ({
             let end = after_riscv_restore(back, width);
             &&& same_outside(after_riscv_save(trap, width), trap, (trap.regs)(31), SAVE_AREA as int, width)
-            &&& forall|r: int| 1 <= r < 31 ==> #[trigger] (end.regs)(r) == (trap.regs)(r)
-            &&& (end.regs)(31) == (trap.sys)(Sys::Scratch)
-            &&& (end.sys)(Sys::Pc) == (trap.sys)(Sys::Pc)
-            &&& (end.sys)(Sys::Status) == (trap.sys)(Sys::Status)
+            &&& forall|r: int| 1 <= r < 31 ==> #[trigger] (end.regs)(r) == patched(patch, r, (trap.regs)(r))
+            &&& (end.regs)(31) == patched(patch, 31, (trap.sys)(Sys::Scratch))
+            &&& (end.sys)(Sys::Pc) == patched(patch, PC as int, (trap.sys)(Sys::Pc))
+            &&& (end.sys)(Sys::Status) == patched(patch, STATUS as int, (trap.sys)(Sys::Status))
             &&& (end.sys)(Sys::Scratch) == (back.regs)(31)
             &&& end.mem == back.mem
         }),
@@ -398,32 +444,32 @@ pub proof fn riscv_context_survives(trap: Machine, back: Machine, width: int)
     let area = (back.regs)(31);
     let saved = after_riscv_save(trap, width);
     let end = after_riscv_restore(back, width);
-    assert forall|r: int| 1 <= r < 32 implies #[trigger] (end.regs)(r) == word(saved, area, r, width) by {
-        assert(word(back, area, r, width) == word(saved, area, r, width));
+    assert forall|r: int| 1 <= r < 32 implies #[trigger] (end.regs)(r) == patched(patch, r, word(saved, area, r, width)) by {
+        assert(word(back, area, r, width) == patched(patch, r, word(saved, area, r, width)));
     }
-    assert(word(back, area, PC as int, width) == word(saved, area, PC as int, width));
-    assert(word(back, area, STATUS as int, width) == word(saved, area, STATUS as int, width));
+    assert(word(back, area, PC as int, width) == patched(patch, PC as int, word(saved, area, PC as int, width)));
+    assert(word(back, area, STATUS as int, width) == patched(patch, STATUS as int, word(saved, area, STATUS as int, width)));
 }
 
 /// The same for arm64. Register 31 is `sp_el1`, and the task's own stack
-/// pointer is `sp_el0`.
-pub proof fn arm64_context_survives(trap: Machine, back: Machine)
+/// pointer is `sp_el0`. The results of a call are in words 0 and 1.
+pub proof fn arm64_context_survives(trap: Machine, back: Machine, patch: Map<int, int>)
     requires
+        area_ok((trap.regs)(31), SAVE_AREA as int, 8),
         (back.regs)(31) == (trap.regs)(31),
-        forall|k: int| 0 <= k < SAVE_AREA ==> #[trigger] word(back, (back.regs)(31), k, 8) == word(
-            after_arm64_save(trap),
-            (back.regs)(31),
+        forall|k: int| 0 <= k < SAVE_AREA ==> #[trigger] word(back, (back.regs)(31), k, 8) == patched(
+            patch,
             k,
-            8,
+            word(after_arm64_save(trap), (back.regs)(31), k, 8),
         ),
     ensures
         ({
             let end = after_arm64_restore(back);
             &&& same_outside(after_arm64_save(trap), trap, (trap.regs)(31), SAVE_AREA as int, 8)
-            &&& forall|r: int| 0 <= r < 31 ==> #[trigger] (end.regs)(r) == (trap.regs)(r)
-            &&& (end.sys)(Sys::Sp) == (trap.sys)(Sys::Sp)
-            &&& (end.sys)(Sys::Pc) == (trap.sys)(Sys::Pc)
-            &&& (end.sys)(Sys::Status) == (trap.sys)(Sys::Status)
+            &&& forall|r: int| 0 <= r < 31 ==> #[trigger] (end.regs)(r) == patched(patch, r, (trap.regs)(r))
+            &&& (end.sys)(Sys::Sp) == patched(patch, 31, (trap.sys)(Sys::Sp))
+            &&& (end.sys)(Sys::Pc) == patched(patch, PC as int, (trap.sys)(Sys::Pc))
+            &&& (end.sys)(Sys::Status) == patched(patch, STATUS as int, (trap.sys)(Sys::Status))
             &&& (end.regs)(31) == (back.regs)(31)
             &&& end.mem == back.mem
         }),
@@ -433,18 +479,20 @@ pub proof fn arm64_context_survives(trap: Machine, back: Machine)
     let area = (back.regs)(31);
     let saved = after_arm64_save(trap);
     let end = after_arm64_restore(back);
-    assert forall|r: int| 0 <= r < 31 implies #[trigger] (end.regs)(r) == word(saved, area, r, 8) by {
-        assert(word(back, area, r, 8) == word(saved, area, r, 8));
+    assert forall|r: int| 0 <= r < 31 implies #[trigger] (end.regs)(r) == patched(patch, r, word(saved, area, r, 8)) by {
+        assert(word(back, area, r, 8) == patched(patch, r, word(saved, area, r, 8)));
     }
-    assert(word(back, area, 31, 8) == word(saved, area, 31, 8));
-    assert(word(back, area, PC as int, 8) == word(saved, area, PC as int, 8));
-    assert(word(back, area, STATUS as int, 8) == word(saved, area, STATUS as int, 8));
+    assert(word(back, area, 31, 8) == patched(patch, 31, word(saved, area, 31, 8)));
+    assert(word(back, area, PC as int, 8) == patched(patch, PC as int, word(saved, area, PC as int, 8)));
+    assert(word(back, area, STATUS as int, 8) == patched(patch, STATUS as int, word(saved, area, STATUS as int, 8)));
 }
 
 /// The same for the part of an Armv8-M context that software saves. The stack
-/// limit and the privilege come from the save area, where they never change.
+/// limit and the privilege come from the save area, where they never change. The
+/// results of a call go into the frame of the hardware, not into the save area.
 pub proof fn v8m_context_survives(trap: Machine, back: Machine)
     requires
+        area_ok((trap.regs)(0), V8M_SAVE_AREA as int, 4),
         (back.regs)(0) == (trap.regs)(0),
         forall|k: int| 0 <= k < V8M_SAVE_AREA ==> #[trigger] word(back, (back.regs)(0), k, 4) == word(
             after_v8m_save(trap),
@@ -481,6 +529,22 @@ pub proof fn v8m_context_survives(trap: Machine, back: Machine)
 
 // ---- Lemmas: the state after `n` instructions --------------------------------
 
+proof fn lemma_address(area: int, slot: int, size: int, width: int)
+    requires
+        area_ok(area, size, width),
+        0 <= slot < size,
+    ensures
+        address(area, slot, width) == area + slot * width,
+        address(area, slot, width) % width == 0,
+        area <= area + slot * width < area + size * width,
+{
+    if width == 4 {
+        assert((area + slot * 4) % 4 == 0);
+    } else {
+        assert((area + slot * 8) % 8 == 0);
+    }
+}
+
 proof fn lemma_slots_differ(area: int, j: int, k: int, width: int)
     requires
         is_word(width),
@@ -496,7 +560,7 @@ proof fn lemma_slots_differ(area: int, j: int, k: int, width: int)
 
 proof fn lemma_riscv_save(m: Machine, n: int, width: int)
     requires
-        is_word(width),
+        area_ok((m.regs)(31), SAVE_AREA as int, width),
         0 <= n <= RISCV_SAVE,
     ensures
         ({
@@ -518,6 +582,9 @@ proof fn lemma_riscv_save(m: Machine, n: int, width: int)
 {
     if n > 0 {
         lemma_riscv_save(m, n - 1, width);
+        if let Op::Store { slot, .. } = riscv_save_spec(n - 1) {
+            lemma_address((m.regs)(31), slot as int, SAVE_AREA as int, width);
+        }
         let old = run(m, |i: int| riscv_save_spec(i), n - 1, 31, width);
         let new = run(m, |i: int| riscv_save_spec(i), n, 31, width);
         let area = (m.regs)(31);
@@ -541,7 +608,7 @@ proof fn lemma_riscv_save(m: Machine, n: int, width: int)
 
 proof fn lemma_riscv_restore(m: Machine, n: int, width: int)
     requires
-        is_word(width),
+        area_ok((m.regs)(31), SAVE_AREA as int, width),
         0 <= n <= RISCV_RESTORE,
     ensures
         ({
@@ -560,11 +627,15 @@ proof fn lemma_riscv_restore(m: Machine, n: int, width: int)
 {
     if n > 0 {
         lemma_riscv_restore(m, n - 1, width);
+        if let Op::Load { slot, .. } = riscv_restore_spec(n - 1) {
+            lemma_address((m.regs)(31), slot as int, SAVE_AREA as int, width);
+        }
     }
 }
 
 proof fn lemma_arm64_save(m: Machine, n: int)
     requires
+        area_ok((m.regs)(31), SAVE_AREA as int, 8),
         0 <= n <= ARM64_SAVE,
     ensures
         ({
@@ -586,6 +657,9 @@ proof fn lemma_arm64_save(m: Machine, n: int)
 {
     if n > 0 {
         lemma_arm64_save(m, n - 1);
+        if let Op::Store { slot, .. } = arm64_save_spec(n - 1) {
+            lemma_address((m.regs)(31), slot as int, SAVE_AREA as int, 8);
+        }
         let old = run(m, |i: int| arm64_save_spec(i), n - 1, 31, 8);
         let new = run(m, |i: int| arm64_save_spec(i), n, 31, 8);
         let area = (m.regs)(31);
@@ -609,6 +683,7 @@ proof fn lemma_arm64_save(m: Machine, n: int)
 
 proof fn lemma_arm64_restore(m: Machine, n: int)
     requires
+        area_ok((m.regs)(31), SAVE_AREA as int, 8),
         0 <= n <= ARM64_RESTORE,
     ensures
         ({
@@ -628,11 +703,15 @@ proof fn lemma_arm64_restore(m: Machine, n: int)
 {
     if n > 0 {
         lemma_arm64_restore(m, n - 1);
+        if let Op::Load { slot, .. } = arm64_restore_spec(n - 1) {
+            lemma_address((m.regs)(31), slot as int, SAVE_AREA as int, 8);
+        }
     }
 }
 
 proof fn lemma_v8m_save(m: Machine, n: int)
     requires
+        area_ok((m.regs)(0), V8M_SAVE_AREA as int, 4),
         0 <= n <= V8M_SAVE,
     ensures
         ({
@@ -652,6 +731,9 @@ proof fn lemma_v8m_save(m: Machine, n: int)
 {
     if n > 0 {
         lemma_v8m_save(m, n - 1);
+        if let Op::Store { slot, .. } = v8m_save_spec(n - 1) {
+            lemma_address((m.regs)(0), slot as int, V8M_SAVE_AREA as int, 4);
+        }
         let old = run(m, |i: int| v8m_save_spec(i), n - 1, 0, 4);
         let new = run(m, |i: int| v8m_save_spec(i), n, 0, 4);
         let area = (m.regs)(0);
@@ -675,6 +757,7 @@ proof fn lemma_v8m_save(m: Machine, n: int)
 
 proof fn lemma_v8m_restore(m: Machine, n: int)
     requires
+        area_ok((m.regs)(0), V8M_SAVE_AREA as int, 4),
         0 <= n <= V8M_RESTORE,
     ensures
         ({
@@ -695,6 +778,9 @@ proof fn lemma_v8m_restore(m: Machine, n: int)
 {
     if n > 0 {
         lemma_v8m_restore(m, n - 1);
+        if let Op::Load { slot, .. } = v8m_restore_spec(n - 1) {
+            lemma_address((m.regs)(0), slot as int, V8M_SAVE_AREA as int, 4);
+        }
     }
 }
 

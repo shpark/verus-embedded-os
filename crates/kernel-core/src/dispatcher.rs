@@ -59,6 +59,7 @@ impl Dispatcher {
             kernel.view().blocked.len() == 0,
         ensures
             r.0.running(),
+            forall|t: int| 0 <= t < MAX_TASKS ==> !#[trigger] r.0.owed()[t],
             r.0.state().current() == r.1.index,
             r.0.state() == (State {
                 sched: crate::sched::State { current: r.1.index as int, ..kernel.view().sched },

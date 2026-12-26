@@ -7,7 +7,9 @@ The proofs assume these are correct:
   preconditions of the `kernel-core` functions it calls. In particular each kernel
   entry must end with `Dispatcher::resume`, and no two may overlap
 - For contexts: the meaning of each `Op` in `context.rs`, its encoding, which a test
-  compares with the assembler, and the few instructions around the programs. On
+  compares with the assembler, and the few instructions around the programs. Also that
+  the firmware puts only results and the next `pc` into a save area, and that the area
+  is real memory. On
   Armv8-M also the registers that the hardware saves by itself
 - For isolation: that the firmware programs the PMP, page tables or MPU as
   `Layout::regions` says, that tasks run unprivileged, and that every variable of the

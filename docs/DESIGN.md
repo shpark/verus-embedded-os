@@ -27,8 +27,9 @@ Grey: written by the hardware, with the rights of the task, on the task's own st
 
 The programs that save and restore a context are lists of instructions in
 `context.rs`. Verus checks them against a small model of the machine: a task goes on
-with exactly the registers it had, whatever ran in between, if its save area was left
-alone. Saving writes nothing but that area. The firmware
+with exactly the registers it had, whatever ran in between, except for those whose
+saved values the kernel replaced, such as the result of a call. Saving writes nothing
+but the save area, which is apart from all others and out of reach of tasks. The firmware
 encodes these same lists into its trap handlers.
 
 ## Isolation
@@ -118,6 +119,7 @@ derives from `next` alone:
 | The result of a call does not change before the task sees it | `result_is_stable` |
 | An interrupt handler's event does not disturb the interrupted task | `interrupt_is_transparent` |
 | A saved context is restored exactly, and saving touches nothing else | `context::riscv_context_survives`, `arm64_context_survives`, `v8m_context_survives` |
+| Save areas are aligned, in the kernel's memory, and apart from each other | `memory::save_areas_are_apart` |
 | A task cannot access the kernel's memory or another stack, nor execute what any task can write | `memory::tasks_are_isolated` |
 | Each call gets its result exactly once | `Dispatcher::call`, `resume` |
 | A stopped task never runs again, and its stop changes nothing else | `stopped_for_good`, `stop_is_contained` |

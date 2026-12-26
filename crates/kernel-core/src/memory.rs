@@ -1,5 +1,7 @@
 //! Which memory a task may use. The firmware programs the memory protection of
 //! the CPU with exactly the regions that `Layout::regions` returns.
+#[cfg(verus_keep_ghost)]
+use crate::context::*;
 use crate::types::MAX_TASKS;
 use vstd::prelude::*;
 
@@ -60,6 +62,9 @@ pub struct Layout {
     pub data: Range,
     /// The kernel's own variables, save areas and stack.
     pub kernel: Range,
+    /// One save area after another, by task index. Part of `kernel`.
+    pub contexts: Range,
+    pub context_size: usize,
     /// One stack after another, by task index.
     pub stacks: Range,
     pub stack_size: usize,
@@ -78,6 +83,10 @@ impl Layout {
         &&& self.stack_size % (unit as usize) == 0
         &&& self.stack_size > 0
         &&& self.stacks.start + MAX_TASKS * self.stack_size == self.stacks.end
+        &&& self.kernel.start <= self.contexts.start < self.contexts.end <= self.kernel.end
+        &&& self.contexts.start % 16 == 0 && self.context_size % 16 == 0
+        &&& self.context_size > 0
+        &&& self.contexts.start + MAX_TASKS * self.context_size == self.contexts.end
         // What must be protected does not overlap what every task may use.
         &&& forall|a: int| #[trigger] self.protected(a) ==> !self.shared(a)
         &&& forall|a: int| #[trigger] self.kernel.has(a) ==> !self.stacks.has(a)
@@ -111,10 +120,19 @@ impl Layout {
         }
         let fits = self.stacks.start <= self.stacks.end && self.stack_size <= usize::MAX / MAX_TASKS && self.stacks.end
             - self.stacks.start == MAX_TASKS * self.stack_size;
-        fits && self.text.ok(unit) && self.rodata.ok(unit) && self.data.ok(unit) && self.stacks.ok(unit) && self.kernel.start
-            <= self.kernel.end && self.kernel.apart(self.text) && self.kernel.apart(self.rodata) && self.kernel.apart(self.data)
+        let saved = self.kernel.start <= self.contexts.start && self.contexts.start < self.contexts.end && self.contexts.end
+            <= self.kernel.end && self.contexts.start % 16 == 0 && self.context_size % 16 == 0 && self.context_size > 0
+            && self.context_size <= usize::MAX / MAX_TASKS && self.contexts.end - self.contexts.start == MAX_TASKS
+            * self.context_size;
+        saved && fits && self.text.ok(unit) && self.rodata.ok(unit) && self.data.ok(unit) && self.stacks.ok(unit)
+            && self.kernel.apart(self.text) && self.kernel.apart(self.rodata) && self.kernel.apart(self.data)
             && self.kernel.apart(self.stacks) && self.stacks.apart(self.text) && self.stacks.apart(self.rodata)
             && self.stacks.apart(self.data) && self.data.apart(self.text) && self.data.apart(self.rodata)
+    }
+
+    /// Where the save area of a task starts.
+    pub open spec fn save_area(self, task: int) -> int {
+        self.contexts.start + task * self.context_size
     }
 
     /// The stack of a task.
@@ -214,6 +232,50 @@ pub proof fn tasks_are_isolated(l: Layout, task: int, a: int)
         lemma_stack(l, writer);
         assert(l.stack_spec(writer).has(a) ==> l.stacks.has(a));
         assert(l.data.has(a) || l.stacks.has(a));
+    }
+}
+
+/// The save area of a task is as the theorems of `context` need it. It lies in the
+/// kernel's memory, where no task has access, and apart from every other one. So
+/// what `same_outside` leaves alone includes the contexts of all other tasks.
+pub proof fn save_areas_are_apart(l: Layout, task: int, other: int, words: int, width: int)
+    requires
+        l.wf(),
+        0 <= task < MAX_TASKS,
+        0 <= other < MAX_TASKS,
+        is_word(width),
+        usize::MAX < address_space(width),
+        0 < words,
+        words * width <= l.context_size,
+    ensures
+        area_ok(l.save_area(task), words, width),
+        forall|a: int| l.save_area(task) <= a < l.save_area(task) + words * width ==> #[trigger] l.kernel.has(a),
+        task != other ==> l.save_area(task) + words * width <= l.save_area(other) || l.save_area(other) + words * width
+            <= l.save_area(task),
+{
+    let size = l.context_size as int;
+    assert(0 <= task * size && (task + 1) * size == task * size + size && (task + 1) * size <= MAX_TASKS * size)
+        by (nonlinear_arith)
+        requires
+            0 <= task,
+            task + 1 <= MAX_TASKS,
+            0 < size,
+    ;
+    assert((task * size) % 16 == 0) by {
+        vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(task, size, 16);
+    }
+    if task < other {
+        assert(task * size + size <= other * size) by (nonlinear_arith)
+            requires
+                task + 1 <= other,
+                0 < size,
+        ;
+    } else if other < task {
+        assert(other * size + size <= task * size) by (nonlinear_arith)
+            requires
+                other + 1 <= task,
+                0 < size,
+        ;
     }
 }
 

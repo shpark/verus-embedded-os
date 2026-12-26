@@ -24,7 +24,7 @@ pub use encode::{RESTORE, SAVE};
 
 /// Words as `kernel_core::context` defines them. The rest of a context is in a
 /// `Frame` on the task's stack.
-#[repr(C)]
+#[repr(C, align(16))]
 pub struct Context([usize; V8M_SAVE_AREA]);
 
 /// What the hardware saves, at the task's stack pointer.

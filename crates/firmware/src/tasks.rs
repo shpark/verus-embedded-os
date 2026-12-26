@@ -96,12 +96,15 @@ fn layout() -> Layout {
     }
     let range = |start: *const u8, end: *const u8| Range { start: start as usize, end: end as usize };
     let stacks = STACKS.get() as usize;
+    let contexts = CONTEXTS.get() as usize;
     Layout {
             text: range(&raw const __text_start, &raw const __text_end),
             rodata: range(&raw const __rodata_start, &raw const __rodata_end),
             data: range(&raw const __app_start, &raw const __app_end),
             kernel: range(&raw const __kernel_start, &raw const __kernel_end),
-            stacks: Range { start: stacks, end: stacks + MAX_TASKS * STACK_SIZE },
+            contexts: Range { start: contexts, end: contexts + size_of::<[Context; MAX_TASKS]>() },
+        context_size: size_of::<Context>(),
+        stacks: Range { start: stacks, end: stacks + MAX_TASKS * STACK_SIZE },
             stack_size: STACK_SIZE,
             unit: arch::PROTECTION_UNIT,
         }
