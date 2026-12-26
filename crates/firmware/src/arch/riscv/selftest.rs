@@ -80,23 +80,26 @@ expected_save:
     .irp r, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
     WORD sw, sd, x\r, \r
     .endr
-    csrr ra, mscratch
+    csrr ra, {scratch}
     WORD sw, sd, ra, 31
-    csrr ra, mepc
+    csrr ra, {epc}
     WORD sw, sd, ra, 32
-    csrr ra, mstatus
+    csrr ra, {status}
     WORD sw, sd, ra, 33
     .globl expected_restore
 expected_restore:
     WORD lw, ld, ra, 32
-    csrw mepc, ra
+    csrw {epc}, ra
     WORD lw, ld, ra, 33
-    csrw mstatus, ra
-    csrw mscratch, t6
+    csrw {status}, ra
+    csrw {scratch}, t6
     .irp r, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
     WORD lw, ld, x\r, \r
     .endr
     .option pop
 "#,
     xb = const super::XB,
+    scratch = const super::encode::SCRATCH,
+    epc = const super::encode::EPC,
+    status = const super::encode::STATUS,
 );

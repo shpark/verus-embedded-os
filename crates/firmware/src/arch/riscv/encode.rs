@@ -5,11 +5,17 @@ use kernel_core::context::{self, Op, Sys, RISCV_RESTORE, RISCV_SAVE};
 
 const BASE: u32 = 31;
 
+/// `mscratch`, `mepc` and `mstatus`, or the same for S-mode.
+const MODE: u32 = if cfg!(board = "qemu_virt_sbi") { 0x100 } else { 0x300 };
+pub const SCRATCH: u32 = MODE | 0x40;
+pub const EPC: u32 = MODE | 0x41;
+pub const STATUS: u32 = MODE;
+
 const fn csr(sys: Sys) -> u32 {
     match sys {
-        Sys::Scratch => 0x340,
-        Sys::Pc => 0x341,
-        Sys::Status => 0x300,
+        Sys::Scratch => SCRATCH,
+        Sys::Pc => EPC,
+        Sys::Status => STATUS,
         _ => panic!("no such register"),
     }
 }

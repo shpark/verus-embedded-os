@@ -51,15 +51,19 @@ must be faster than that, or it fails there without any planted bug, and every b
 
 ## Boot firmware
 
-`QEMU_BOOT` makes `scripts/run-qemu.sh` start an arm64 kernel in the way of a real machine,
-from a Linux Image and at EL2. `image` needs nothing else. `u-boot` and `tf-a` (which starts
-U-Boot) need `scripts/install-boot-firmware.sh` once, and a longer timeout:
+Run `scripts/install-boot-firmware.sh` once to get OpenSBI, U-Boot and TF-A in pinned versions.
+OpenSBI starts the RV64 kernel for S-mode, which has the feature `qemu_virt_sbi`.
+
+`QEMU_BOOT` makes `scripts/run-qemu.sh` start a kernel from a Linux Image, in the way of a real
+machine: `u-boot` on arm64 and on RV64 in S-mode, and on arm64 also `tf-a`, which starts U-Boot,
+and `image`, for which QEMU is enough. arm64 kernels then start at EL2. Firmware needs a
+longer timeout:
 
 ```bash
 QEMU_BOOT=tf-a scripts/qemu-test.py --timeout 20 --elf-dir target/aarch64-unknown-none-softfloat/debug
 ```
 
-`scripts/check.sh` runs all three. It skips the last two, and says so, if the firmware is missing.
+`scripts/check.sh` runs all of these. It skips those whose firmware is missing, and says so.
 
 ## Samples
 

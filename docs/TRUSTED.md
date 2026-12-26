@@ -23,6 +23,11 @@ The proofs assume these are correct:
   `Dispatcher`. Read these to judge the proof
 - The linker scripts and the hardware, which is QEMU, one ESP32-C6 and one Raspberry Pi Pico 2. The ports rely on:
   - RISC-V `virt`: UART usable without setup, 10 MHz timer clock
+  - RISC-V `virt` under OpenSBI (`qemu_virt_sbi`): entry as RISC-V Linux wants it, in S-mode, one
+    hart, with paging off, at the address that the header asks for, which boot code checks.
+    The firmware is trusted: it runs in M-mode, sets the timer, and passes on illegal
+    instructions. No proof covers the page tables, which `arch/riscv_s/mmu.rs` computes. QEMU
+    forgets translations with each change of `satp`, so no test notices a missing `sfence.vma`
   - arm64 `virt`: entry as arm64 Linux wants it: at EL2 or EL1, with the MMU and data cache
     off, the image clean to the point of coherency, and at the address that its header asks
     for. Boot code checks the level and the address. UART usable without setup for output.

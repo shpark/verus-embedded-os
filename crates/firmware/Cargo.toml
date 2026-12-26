@@ -26,7 +26,7 @@ required-features = ["clock"]
 [dependencies]
 kernel-core = { path = "../kernel-core" }
 
-# One feature for each board that is not a QEMU machine. At most one can be on.
+# One feature for each board that is not the default QEMU machine of its target. At most one can be on.
 [features]
 pico2 = ["pin"]
 # The Pico 2 again, but the image runs from flash instead of RAM.
@@ -34,6 +34,8 @@ pico2-flash = ["pico2"]
 # The Pico 2 again, with the console on its own USB port instead of UART0.
 pico2-usb = ["pico2"]
 esp32c6 = ["pin"]
+# QEMU `virt` for RV64 again, but the kernel runs in S-mode, started by OpenSBI.
+qemu_virt_sbi = []
 # Not a board: those that have the module `board::pin` turn it on.
 pin = []
 # With a board: a fine clock with an alarm, which tasks can read. For measurements only, since

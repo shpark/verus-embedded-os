@@ -31,7 +31,8 @@ share a target. A new CPU family also needs a module in `arch/`, and its target 
 | RV32IMAC | QEMU `virt` | works |
 | RV32IMAC | ESP32-C6, on the chip | works from RAM; from flash, only `blinky` was tried |
 | RV32IMAC and Armv8-M | Raspberry Pi Pico 2, on the chip | works from RAM with the USB console; from flash, only `blinky` on Arm was tried; the text on UART0 is untested |
-| RV64IMAC | QEMU `virt` | works |
+| RV64IMAC, in M-mode | QEMU `virt` | works |
+| RV64IMAC, in S-mode under OpenSBI | QEMU `virt`, feature `qemu_virt_sbi` | works, also as a Linux Image started by U-Boot; its page tables are not proven |
 | arm64 (EL1 and EL0) | QEMU `virt` | works, also as a Linux Image started by U-Boot, with or without TF-A |
 | Armv8-M Mainline (Secure) | QEMU `mps2-an505` | works |
 

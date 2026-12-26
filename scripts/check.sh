@@ -42,6 +42,7 @@ kernel_data() {
 # are tested: optimization can expose mistakes in assembly and volatile accesses.
 firmware() {
     local b t rc=0 pids=()
+    qemu-system-riscv64 --version | head -1
     cargo build -q -p firmware --locked "${targets[@]/#/--target=}" || return 1
     cargo build -q -p firmware --locked --release "${targets[@]/#/--target=}" || return 1
     # Boards only get built here. To test on one, see tests/qemu/README.md.
@@ -58,6 +59,12 @@ firmware() {
         --target-dir target/latency-esp32c6 || return 1
     cargo build -q -p firmware --locked --features pico2-usb,clock --bin latency --target "${targets[0]}" \
         --target thumbv8m.main-none-eabi --target-dir target/latency-pico2 || return 1
+    # RV64 again, in S-mode under OpenSBI.
+    local sbi=target/qemu_virt_sbi/${targets[1]}
+    cargo build -q -p firmware --locked --features qemu_virt_sbi --target "${targets[1]}" --target-dir target/qemu_virt_sbi || return 1
+    cargo build -q -p firmware --locked --release --features qemu_virt_sbi --target "${targets[1]}" --target-dir target/qemu_virt_sbi || return 1
+    kernel_data "$sbi/debug/stress" || return 1
+    kernel_data "$sbi/release/stress" || return 1
     for t in "${targets[@]}"; do
         kernel_data "target/$t/debug/stress" || return 1
         kernel_data "target/$t/release/stress" || return 1
@@ -67,15 +74,19 @@ firmware() {
     # A core like those of microcontrollers.
     targets+=(small-rv32)
     QEMU_CPU=small scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" >"$logs/small-rv32" 2>&1 & pids+=($!)
-    # The standard ways to boot arm64.
-    for b in image u-boot tf-a; do
-        targets+=("arm64-$b")
-        if [ "$b" != image ] && [ ! -d "$BOOT_FIRMWARE" ]; then
-            echo "SKIPPED: needs scripts/install-boot-firmware.sh" >"$logs/arm64-$b" & pids+=($!)
+    # The standard ways to boot: name, ELFs, firmware, QEMU_BOOT.
+    local arm64="target/${targets[2]}/debug" boot name elfs needs how
+    for boot in "arm64-image $arm64 - image" "arm64-u-boot $arm64 u-boot-arm64.bin u-boot" \
+        "arm64-tf-a $arm64 tf-a-u-boot-arm64.bin tf-a" "rv64-sbi $sbi/debug opensbi-rv64.bin" \
+        "rv64-sbi-release $sbi/release opensbi-rv64.bin" "rv64-u-boot $sbi/debug u-boot-rv64.bin u-boot"; do
+        read -r name elfs needs how <<<"$boot"
+        targets+=("$name")
+        if [ "$needs" != - ] && [ ! -f "$BOOT_FIRMWARE/$needs" ]; then
+            echo "SKIPPED: needs scripts/install-boot-firmware.sh" >"$logs/$name" & pids+=($!)
             continue
         fi
         # The firmware takes its time before the kernel starts.
-        QEMU_BOOT=$b scripts/qemu-test.py --timeout 20 --elf-dir "target/${targets[2]}/debug" >"$logs/arm64-$b" 2>&1 & pids+=($!)
+        QEMU_BOOT=$how scripts/qemu-test.py ${how:+--timeout 20} --elf-dir "$elfs" >"$logs/$name" 2>&1 & pids+=($!)
     done
     for t in "${!targets[@]}"; do
         wait "${pids[$t]}" || rc=1

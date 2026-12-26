@@ -74,7 +74,8 @@ macro_rules! encode_program {
     }};
 }
 
-#[cfg_attr(any(target_arch = "riscv32", target_arch = "riscv64"), path = "riscv/mod.rs")]
+#[cfg_attr(board = "qemu_virt_sbi", path = "riscv_s/mod.rs")]
+#[cfg_attr(all(any(target_arch = "riscv32", target_arch = "riscv64"), not(board = "qemu_virt_sbi")), path = "riscv/mod.rs")]
 #[cfg_attr(target_arch = "aarch64", path = "arm64/mod.rs")]
 #[cfg_attr(target_arch = "arm", path = "armv8m/mod.rs")]
 mod port;

@@ -13,6 +13,7 @@ JOBS = int(os.environ.get("MUTANT_JOBS", min(6, (os.cpu_count() or 4) // 4 or 1)
 RV32, RV64 = "riscv32imac-unknown-none-elf", "riscv64imac-unknown-none-elf"
 SMALL = "small " + RV32 # run with QEMU_CPU=small
 ARM64, V8M = "aarch64-unknown-none-softfloat", "thumbv8m.main-none-eabi"
+SBI = "sbi " + RV64 # built for S-mode, with the feature qemu_virt_sbi
 IMAGE = "image " + ARM64 # run with QEMU_BOOT=image
 
 GRANT = "    if next.index != current {\n        arch::grant_stack(system.layout.stack(next.index));\n    }\n"
@@ -51,11 +52,21 @@ MUTANTS = {
     "arm64-el1-is-aarch32": (IMAGE, "arch/arm64/boot.rs", "    mov x0, #(1 << 31) ", "    mov x0, #0 "),
     "arm64-stage-2-on": (IMAGE, "arch/arm64/boot.rs", "    msr hcr_el2, x0\n", "    orr x0, x0, #1\n    msr hcr_el2, x0\n"),
     "arm64-wrong-offset": (IMAGE, "arch/arm64/boot.rs", ".quad 0x80000 ", ".quad 0x90000 "),
+    "sbi-stack-not-granted": (SBI, "tasks.rs", GRANT, ""),
+    "sbi-old-stack-kept": (SBI, "arch/riscv_s/mmu.rs", "    map(old, KERNEL_ONLY);\n", "    let _ = old;\n"),
+    "sbi-privileged-tasks": (SBI, "arch/riscv_s/mod.rs", "if privileged { SSTATUS_SPP } else { 0 }", "SSTATUS_SPP"),
+    "sbi-writable-code": (SBI, "arch/riscv_s/mmu.rs", "Access::Code => USER | READ | EXECUTE", "Access::Code => USER | READ | WRITE | EXECUTE"),
+    "sbi-executable-data": (SBI, "arch/riscv_s/mmu.rs", "Access::ReadWrite => USER | READ | WRITE", "Access::ReadWrite => USER | READ | WRITE | EXECUTE"),
+    "sbi-executable-constants": (SBI, "arch/riscv_s/mmu.rs", "Access::Read => USER | READ", "Access::Read => USER | READ | EXECUTE"),
+    "sbi-tables-not-switched": (SBI, "arch/riscv_s/mod.rs", "    csrw sscratch, zero\n    SWITCH_TO KERNEL_SPACE\n", "    csrw sscratch, zero\n"),
+    "sbi-machine-interrupts": (SBI, "board/qemu_virt_sbi.rs", "2 * BOOT_HART + 1", "2 * BOOT_HART"),
 }
 
 
 def run(name, base):
     target, file, old, new = MUTANTS[name]
+    if target == SBI and not (Path(os.environ.get("BOOT_FIRMWARE", "")) / "opensbi-rv64.bin").is_file():
+        return False, "NOT RUN: needs scripts/install-boot-firmware.sh and scripts/env.sh"
     tree = base / name
     shutil.copytree(ROOT, tree, ignore=lambda d, names: {".git", ".worktrees", "target"} & set(names) if Path(d) == ROOT else set())
     path = tree / "crates/firmware/src" / file
@@ -66,7 +77,8 @@ def run(name, base):
     path.write_text(text.replace(old, new))
     env = dict(os.environ, CARGO_BUILD_JOBS="4", CARGO_TARGET_DIR=str(tree / "target"), QEMU_CPU="small" if mode == "small" else "",
                QEMU_BOOT="image" if mode == "image" else "")
-    build = subprocess.run(["cargo", "build", "-q", "-p", "firmware", "--locked", "--target", target],
+    features = ["--features", "qemu_virt_sbi"] if mode == "sbi" else []
+    build = subprocess.run(["cargo", "build", "-q", "-p", "firmware", "--locked", "--target", target, *features],
                            cwd=tree, env=env, capture_output=True, text=True)
     if build.returncode:
         return False, "BROKEN MUTANT: does not build: " + build.stderr[:300]
