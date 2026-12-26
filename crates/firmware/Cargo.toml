@@ -16,3 +16,4 @@ kernel-core = { path = "../kernel-core" }
 
 # One feature for each board that is not a QEMU machine. At most one can be on.
 [features]
+esp32c6 = []
