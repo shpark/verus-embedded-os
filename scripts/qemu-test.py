@@ -183,6 +183,11 @@ def run_scenario(
         max_matches=scenario.max_matches,
     )
     failures = check_output(effective, exit_code, output)
+    # Where the timeout is the expected end, 124 alone does not show that it was reached.
+    if expired.is_set():
+        failures.append("the runner did not end by itself, and was killed")
+    elif exit_code == 124 and elapsed < timeout:
+        failures.append(f"exit 124 after {elapsed:.1f}s, before the timeout of {timeout}s")
     return (len(failures) == 0, elapsed, exit_code, output, failures)
 
 
@@ -277,12 +282,17 @@ def run_self_test() -> int:
         talk = "echo ready; read x; echo got $x; read -t 0.2 y && echo got $y"
         hang = Scenario(name="self-hang", timeout=-4)
         crash = Scenario(name="self-crash")
-        endless = Scenario(name="self-endless", expected_exit=124, ordered_patterns=["on", "off"])
+        endless = Scenario(name="self-endless", expected_exit=124, timeout=1, must_contain=[r"(on\noff\n){4}"])
+        blink = "for i in 1 2 3 4; do echo on; sleep 0.1; echo off; sleep 0.1; done; "
+        killed = Scenario(name="self-killed", expected_exit=124, timeout=-4)
         jobs = [
             (hang, "hung child of the runner is killed", "sleep 60 & wait", False, "timed out"),
             (crash, "crash is not a timeout", "kill -SEGV $$", False, "exit code mismatch"),
-            (endless, "expected timeout passes", "echo on; echo off; exit 124", True, ""),
-            (endless, "end instead of the expected timeout fails", "echo on; echo off", False, "exit code mismatch"),
+            (endless, "expected timeout passes", blink + "sleep 0.4; exit 124", True, ""),
+            (endless, "end instead of the expected timeout fails", blink, False, "exit code mismatch"),
+            (endless, "expected timeout too early fails", blink + "exit 124", False, "before the timeout"),
+            (endless, "guest that stalls until the timeout fails", "echo on; echo off; echo on; sleep 1; exit 124", False, "missing required"),
+            (killed, "hung runner is no expected timeout", "sleep 60", False, "was killed"),
             *((preempt, *case) for case in cases),
             (echo, "dialogue is sent on cue", talk, True, ""),
             (echo, "missing cue sends nothing", talk.replace("got $x", "lost"), False, "'got a'"),

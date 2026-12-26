@@ -84,10 +84,8 @@
       "PANIC",
       "FAULT"
     ],
-    "ordered_patterns": [
-      "blinky: on",
-      "blinky: off",
-      "blinky: on"
+    "must_contain": [
+      "(blinky: on\\nblinky: off\\n){4}"
     ]
   },
   {

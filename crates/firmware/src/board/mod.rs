@@ -16,8 +16,9 @@
 //!   reporting a fault
 //!
 //! `init` prepares clocks, watchdogs and the console. `led(on)` switches the LED, and does
-//! nothing on a board without one. Its pin is left alone until the first call. `putc` returns false, without effect,
-//! while there is no room. A console that nobody may be reading drops output after a
+//! nothing on a board without one. Its pin is left alone until the first call, except that
+//! the USB console of the Pico 2 shows its state there before. `putc` returns false, without
+//! effect, while there is no room. A console that nobody may be reading drops output after a
 //! while instead, so that the kernel never waits forever. All of this is for the kernel:
 //! tasks cannot reach devices.
 
