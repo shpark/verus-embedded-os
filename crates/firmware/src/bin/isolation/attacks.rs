@@ -123,8 +123,17 @@ const ATTACKS: [(&str, fn()); 14] = [
     ("change of state", change_state),
 ];
 
+/// Ways around the protection that only some chips have.
+#[cfg(board = "pico2")]
+#[path = "pico2.rs"]
+mod chip;
+#[cfg(not(board = "pico2"))]
+mod chip {
+    pub const ATTACKS: &[(&str, fn())] = &[];
+}
+
 fn attack(index: usize) {
-    let Some(&(name, attack)) = ATTACKS.get(FIRST + index) else { return };
+    let Some(&(name, attack)) = ATTACKS.iter().chain(chip::ATTACKS).nth(FIRST + index) else { return };
     println!("isolation: {name}");
     attack();
     println!("isolation: NOT STOPPED: {name}");

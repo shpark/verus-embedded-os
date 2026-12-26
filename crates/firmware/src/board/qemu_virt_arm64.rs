@@ -2,56 +2,19 @@
 #[path = "semihosting.rs"]
 mod semihosting;
 pub use semihosting::exit;
+#[path = "pl011.rs"]
+pub mod uart;
+pub use uart::putc;
 
-const UART_DR: *mut u32 = 0x0900_0000 as *mut u32;
-const UART_FR: *const u32 = 0x0900_0018 as *const u32;
-const FR_TXFF: u32 = 1 << 5;
+const UART: usize = 0x0900_0000;
+/// SPI 1.
+const UART_IRQ: usize = 32 + 1;
 
-pub const DEVICE: usize = 0x0900_0000; // UART
+pub const DEVICE: usize = UART;
 
-/// QEMU needs no UART setup.
-pub fn init() {}
-
-pub fn putc(b: u8) -> bool {
-    // SAFETY: fixed, always-mapped UART registers.
-    unsafe {
-        let room = UART_FR.read_volatile() & FR_TXFF == 0;
-        if room {
-            UART_DR.write_volatile(b as u32);
-        }
-        room
-    }
-}
-
-/// Receiving on the console UART, by interrupt.
-pub mod uart {
-    const DR: *const u32 = 0x0900_0000 as *const u32;
-    const FR: *const u32 = 0x0900_0018 as *const u32;
-    const LCR_H: *mut u32 = 0x0900_002C as *mut u32;
-    const CR: *mut u32 = 0x0900_0030 as *mut u32;
-    const IMSC: *mut u32 = 0x0900_0038 as *mut u32;
-    const FR_RXFE: u32 = 1 << 4;
-    /// 8 bits, no parity. Without the FIFO, every byte interrupts at once.
-    const LCR_H_8N1_NO_FIFO: u32 = 0b11 << 5;
-    const CR_UARTEN_TXE_RXE: u32 = 1 | 1 << 8 | 1 << 9;
-    const IMSC_RXIM: u32 = 1 << 4;
-    /// SPI 1.
-    pub const RX_IRQ: usize = 32 + 1;
-
-    /// Interrupt on `RX_IRQ` while there is a byte to `read`.
-    pub fn listen() {
-        // SAFETY: fixed, always-mapped UART registers.
-        unsafe {
-            LCR_H.write_volatile(LCR_H_8N1_NO_FIFO);
-            CR.write_volatile(CR_UARTEN_TXE_RXE);
-            IMSC.write_volatile(IMSC_RXIM);
-        }
-    }
-
-    pub fn read() -> Option<u8> {
-        // SAFETY: as above.
-        unsafe { (FR.read_volatile() & FR_RXFE == 0).then(|| DR.read_volatile() as u8) }
-    }
+/// QEMU ignores the baud rate.
+pub fn init() {
+    uart::enable();
 }
 
 pub mod irq {

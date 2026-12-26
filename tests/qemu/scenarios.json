@@ -291,6 +291,27 @@
     ]
   },
   {
+    "name": "isolation-pico2",
+    "image": "isolation_pico2",
+    "description": "Forbidden actions that only the RP2350 has. Not for QEMU: there is no such image.",
+    "enabled_by_default": false,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "NOT STOPPED",
+      "in the kernel"
+    ],
+    "ordered_patterns": [
+      "isolation: read boot ROM\n",
+      "FAULT: task \\d stopped",
+      "isolation: use SIO\n",
+      "FAULT: task \\d stopped",
+      "isolation: .*",
+      "FAULT: task \\d stopped",
+      "isolation: pass"
+    ]
+  },
+  {
     "name": "shared-stack",
     "image": "shared_stack",
     "description": "A stack in shared memory harms neither the kernel nor other tasks, and lets no task control another.",

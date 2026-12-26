@@ -2,6 +2,9 @@
 #[path = "semihosting.rs"]
 mod semihosting;
 pub use semihosting::exit;
+#[path = "nvic.rs"]
+mod nvic;
+pub use nvic::{irq, timer};
 
 const UART_DATA: *mut u32 = 0x5020_0000 as *mut u32;
 const UART_STATE: *const u32 = 0x5020_0004 as *const u32;
@@ -9,6 +12,10 @@ const UART_CTRL: *mut u32 = 0x5020_0008 as *mut u32;
 const UART_BAUDDIV: *mut u32 = 0x5020_0010 as *mut u32;
 const STATE_TX_FULL: u32 = 1;
 const CTRL_TX_ENABLE: u32 = 1;
+
+const CLOCK_HZ: u64 = 20_000_000;
+/// As many as the vector table has.
+const LINES: usize = 128;
 
 pub const DEVICE: usize = 0xE000_E010; // SysTick
 
@@ -57,50 +64,5 @@ pub mod uart {
             UART_INTCLEAR.write_volatile(INT_RX);
             Some(UART_DATA.read_volatile() as u8)
         }
-    }
-}
-
-pub mod irq {
-    //! NVIC. The hardware claims and completes interrupts by itself.
-    const ISER: *mut u32 = 0xE000_E100 as *mut u32;
-    /// Four lines each. Some chips accept only accesses to whole words.
-    const IPR: *mut u32 = 0xE000_E400 as *mut u32;
-
-    /// Enable at the lowest priority, which is that of the kernel, so that no
-    /// kernel entry preempts another.
-    ///
-    /// # Safety
-    /// Call only before the first task runs, with interrupts off.
-    pub unsafe fn enable(line: usize) {
-        assert!(line < 128, "no interrupt line {line}");
-        let priorities = IPR.add(line / 4);
-        priorities.write_volatile(priorities.read_volatile() | 0xff << (line % 4 * 8));
-        ISER.add(line / 32).write_volatile(1 << (line % 32));
-    }
-}
-
-pub mod timer {
-    //! SysTick reloads itself, so ticks do not drift. A tick that stays pending
-    //! for a whole period absorbs the next one.
-    const CSR: *mut u32 = 0xE000_E010 as *mut u32;
-    const RVR: *mut u32 = 0xE000_E014 as *mut u32;
-    const CVR: *mut u32 = 0xE000_E018 as *mut u32;
-    const CSR_ENABLE_TICKINT_CPUCLK: u32 = 0b111;
-    const CLOCK_HZ: u64 = 20_000_000;
-
-    /// # Safety
-    /// Call once, before the first task runs.
-    pub unsafe fn start() {
-        RVR.write_volatile((CLOCK_HZ / crate::board::TICK_HZ) as u32 - 1);
-        CVR.write_volatile(0);
-        CSR.write_volatile(CSR_ENABLE_TICKINT_CPUCLK);
-    }
-
-    /// Nothing to do: exception entry cleared the pending bit.
-    ///
-    /// # Safety
-    /// Call only from the SysTick handler.
-    pub unsafe fn ack() -> bool {
-        true
     }
 }
