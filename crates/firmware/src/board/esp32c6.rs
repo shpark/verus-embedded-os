@@ -105,25 +105,33 @@ pub fn exit(code: u16) -> ! {
 /// `LP_AON_STORE2`. It survives the reset in `crash`. ESP-IDF keeps a time there, the ROM nothing.
 const KEPT: usize = 0x600B_1008;
 
-/// See `crash.rs`.
+/// Or else a PC has loaded the program into RAM.
+fn started_from_flash() -> bool {
+    /// How the pins were at the last reset. GPIO9 was high if the ROM started from flash.
+    /// Seen low after loading into RAM through UART0. Loading by the USB port of the chip is untried.
+    const STRAPPING: usize = 0x6009_1038;
+    const GPIO9: u32 = 1 << 3;
+    // SAFETY: only reads.
+    unsafe { get(STRAPPING) & GPIO9 != 0 }
+}
+
+/// See `crash.rs`. A program in RAM leaves the count of the one in flash alone.
 pub fn forget_crashes() {
-    // SAFETY: fixed register, which nothing else uses.
-    unsafe { set(KEPT, 0) };
+    if started_from_flash() {
+        // SAFETY: fixed register, which nothing else uses.
+        unsafe { set(KEPT, 0) };
+    }
 }
 
 /// Started from flash, start again. Loaded into RAM by a PC, stop: after a reset, the ROM would
 /// wait for the PC.
 pub fn crash(code: u16) -> ! {
-    /// How the pins were at the last reset. GPIO9 was high if the ROM started from flash.
-    /// Seen low after loading into RAM through UART0. Loading by the USB port of the chip is untried.
-    const STRAPPING: usize = 0x6009_1038;
-    const GPIO9: u32 = 1 << 3;
     const LP_AON_SYS_CFG: usize = 0x600B_1034;
     /// The bit next to it would make the ROM wait for a PC.
     const RESET_SYSTEM: u32 = 1 << 31;
     // SAFETY: fixed registers. Nothing else runs any more.
     unsafe {
-        if get(STRAPPING) & GPIO9 != 0 {
+        if started_from_flash() {
             let next = crate::crash::next(get(KEPT));
             set(KEPT, next.unwrap_or(0));
             if next.is_some() {

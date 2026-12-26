@@ -159,10 +159,12 @@ def watch(scenario: Scenario, elf: Path, runner: Path, timeout: float,
                     continue
                 if text != lines[turn % len(lines)]:
                     failures.append(f"watched line #{turn + 1} is {text!r}, expected {lines[turn % len(lines)]!r}")
-                elif last is not None and now >= last + gap:
-                    failures.append(f"nothing for {gap}s before watched line #{turn + 1}")
+                elif now >= limit:
+                    failures.append(f"nothing for {gap}s before watched line #{turn + 1}" if last is not None else
+                                    f"none of the watched lines within {timeout}s")
                 turn += 1
                 last = now
+                limit = now + gap
                 first = last if first is None else first
     if not failures and proc.poll() is not None:
         failures.append(f"ended by itself with exit code {proc.returncode}")
@@ -395,11 +397,15 @@ def run_self_test() -> int:
 
         # The harness itself wakes up late, after both the gap and the window have ended.
         late = tmp / "late"
-        for label, more in (("late harness does not miss silence", ""), ("late harness does not take a late line for steady output", "echo off; ")):
+        for label, body, why in (
+            ("late harness does not miss silence", f"echo on; sleep 0.2; touch {late}; sleep 60", "nothing for"),
+            ("late harness does not take a late line for steady output", f"echo on; sleep 0.2; touch {late}; echo off; sleep 60", "nothing for"),
+            ("late harness does not take a late first line for one in time", f"touch {late}; {blink}", "none of the watched lines"),
+        ):
             late.unlink(missing_ok=True)
-            runner = make_runner("late.sh", f"echo on; sleep 0.2; touch {late}; {more}sleep 60")
+            runner = make_runner("late.sh", body)
             ok, _, _, _, failures = watch(endless, fake_elf, runner, 3, lambda: time.monotonic() + 100 * late.exists())
-            passed = not ok and "nothing for" in "; ".join(failures)
+            passed = not ok and why in "; ".join(failures)
             print(f"  [{'PASS' if passed else 'FAIL'}] {label}")
             all_ok = all_ok and passed
 
