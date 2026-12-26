@@ -17,7 +17,7 @@ Ask a file's owner before editing it. Change this document before changing a sha
 | `kernel-core` | Verified kernel state and transitions | nothing |
 | `firmware/src/tasks.rs` | Stacks, contexts, system calls | `kernel-core`, `arch` |
 | `firmware/src/arch/<family>` | Boot, traps, context switch | `board` |
-| `firmware/src/board/<machine>` | Console, timer, interrupt controller, exit | nothing |
+| `firmware/src/board/<machine>` | Console, timer, interrupt controller, LED, exit | nothing |
 
 The contracts are at the top of `arch/mod.rs` and `board/mod.rs`. To add a board, write
 `board/<name>.rs` and `link/<name>.ld` with its memory, and list the name in `build.rs`, in
@@ -29,8 +29,8 @@ share a target. A new CPU family also needs a module in `arch/`, and its target 
 | Target | Machine | Status |
 |---|---|---|
 | RV32IMAC | QEMU `virt` | works |
-| RV32IMAC | ESP32-C6, on the chip | works from RAM; starting from flash is untested |
-| RV32IMAC and Armv8-M | Raspberry Pi Pico 2, on the chip | works from RAM with the USB console; starting from flash and UART0 are untested |
+| RV32IMAC | ESP32-C6, on the chip | works from RAM; from flash, only `blinky` was tried |
+| RV32IMAC and Armv8-M | Raspberry Pi Pico 2, on the chip | works from RAM with the USB console; from flash, only `blinky` on Arm was tried; the text on UART0 is untested |
 | RV64IMAC | QEMU `virt` | works |
 | arm64 (EL1 and EL0) | QEMU `virt` | works |
 | Armv8-M Mainline (Secure) | QEMU `mps2-an505` | works |

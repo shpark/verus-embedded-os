@@ -38,6 +38,9 @@ pub fn putc(b: u8) -> bool {
     }
 }
 
+/// This machine has no LED.
+pub fn led(_on: bool) {}
+
 /// Receiving on the console UART, by interrupt.
 pub mod uart {
     use super::*;

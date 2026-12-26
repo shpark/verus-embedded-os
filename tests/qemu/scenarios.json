@@ -74,6 +74,23 @@
     "image": "m1"
   },
   {
+    "name": "blinky",
+    "image": "blinky",
+    "description": "The sample that switches the LED, which never ends: only its text is checked.",
+    "enabled_by_default": true,
+    "expected_exit": 124,
+    "timeout": 5,
+    "must_not_contain": [
+      "PANIC",
+      "FAULT"
+    ],
+    "ordered_patterns": [
+      "blinky: on",
+      "blinky: off",
+      "blinky: on"
+    ]
+  },
+  {
     "name": "ipc",
     "image": "ipc",
     "description": "Queues block when full and empty and keep their order; semaphores wake waiters.",

@@ -1,4 +1,4 @@
-//! ESP32-C6: UART0, SYSTIMER, and the interrupt matrix. The ROM loads the image and
+//! ESP32-C6: UART0, SYSTIMER, the interrupt matrix, and an LED. The ROM loads the image and
 //! leaves the pins of UART0 as they are at reset. All clocks used here come from the
 //! 40 MHz crystal, so the speed of the CPU does not matter.
 use core::arch::asm;
@@ -71,6 +71,21 @@ pub fn putc(b: u8) -> bool {
             set(uart::FIFO, b as u32);
         }
         room
+    }
+}
+
+/// The LED of Espressif's ESP32-C6-DevKitC-1, on GPIO8. Other boards may have something
+/// else on that pin, so it is left alone until the first call.
+pub fn led(on: bool) {
+    #[link_section = ".bss.kernel"]
+    static mut STARTED: bool = false;
+    // SAFETY: fixed registers. Only the kernel gets here, and no kernel entry interrupts another.
+    unsafe {
+        if !STARTED {
+            STARTED = true;
+            rmt::init();
+        }
+        rmt::set_lit(on);
     }
 }
 
@@ -177,6 +192,72 @@ pub mod uart {
             }
             None
         }
+    }
+}
+
+mod rmt {
+    //! The LED is a WS2812: it takes 24 bits, each a pulse whose length is the value, and
+    //! shows them after a pause. The RMT sends its memory as pulses. It repeats them forever,
+    //! so changing the colour is only a write to that memory: there is nothing to wait for,
+    //! the pause is always kept, and the last write wins.
+    use super::*;
+    const RMT: usize = 0x6000_6000;
+    const CONF0: usize = RMT + 0x10;
+    const SYS_CONF: usize = RMT + 0x68;
+    const MEMORY: usize = RMT + 0x400;
+    const PCR_CONF: usize = PCR + 0x2C;
+    const PCR_CLOCK: usize = PCR + 0x30;
+    const PCR_CLOCK_CRYSTAL: u32 = 1 << 22 | 3 << 20;
+    /// Address the memory directly, and keep it and its clock on.
+    const SYS_MEMORY_ON: u32 = 1 << 31 | 1 << 3 | 1 << 1 | 1;
+    /// One block of memory, low when idle, repeat, and the crystal's clock divided by 2.
+    const CONF0_REPEAT: u32 = 1 << 16 | 2 << 8 | 1 << 6 | 1 << 3;
+    const CONF0_START: u32 = 1;
+    /// Settings take effect only after this.
+    const CONF0_UPDATE: u32 = 1 << 24;
+
+    const IO_MUX_GPIO8: usize = 0x6009_0024;
+    /// Function 1, the GPIO matrix, with the drive strength that it has at reset.
+    const IO_MUX_MATRIX: u32 = 1 << 12 | 2 << 10;
+    const GPIO: usize = 0x6009_1000;
+    const GPIO_ENABLE_SET: usize = GPIO + 0x24;
+    const GPIO8_OUTPUT: usize = GPIO + 0x574;
+    /// The output of RMT channel 0, enabled by the GPIO's own bit.
+    const OUTPUT_RMT: u32 = 71 | 1 << 9;
+
+    /// High, then low, in units of 50 ns. These times suit the WS2812B and its clones.
+    const fn pulse(high: u32, low: u32) -> u32 {
+        1 << 15 | high | low << 16
+    }
+    const ZERO: u32 = pulse(7, 18);
+    const ONE: u32 = pulse(14, 11);
+    /// Low for 300 us. Newer versions of the LED need 280.
+    const PAUSE: u32 = 3000 | 3000 << 16;
+    const END: u32 = 0;
+    const BITS: usize = 24;
+    /// The order is green, red, blue, each from its highest bit. This one is green at 16 of
+    /// 255, because the LED is blinding. With only one bit to change, no frame is a mixture.
+    const LIT: usize = 3;
+
+    pub(super) unsafe fn init() {
+        set(PCR_CLOCK, PCR_CLOCK_CRYSTAL);
+        set(PCR_CONF, CLOCK_ENABLE | RESET);
+        set(PCR_CONF, CLOCK_ENABLE);
+        set(SYS_CONF, get(SYS_CONF) | SYS_MEMORY_ON);
+        for bit in 0..BITS {
+            set(MEMORY + 4 * bit, ZERO);
+        }
+        set(MEMORY + 4 * BITS, PAUSE);
+        set(MEMORY + 4 * (BITS + 1), END);
+        set(GPIO8_OUTPUT, OUTPUT_RMT);
+        set(GPIO_ENABLE_SET, 1 << 8);
+        set(IO_MUX_GPIO8, IO_MUX_MATRIX);
+        set(CONF0, CONF0_REPEAT | CONF0_UPDATE);
+        set(CONF0, CONF0_REPEAT | CONF0_START);
+    }
+
+    pub(super) unsafe fn set_lit(on: bool) {
+        set(MEMORY + 4 * LIT, if on { ONE } else { ZERO });
     }
 }
 

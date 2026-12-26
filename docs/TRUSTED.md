@@ -47,8 +47,8 @@ Not covered:
 - Timing. Nothing is proven about how long a kernel entry takes, or how long a
   task waits for a mutex.
 - Damage within the rights of a task. Any task can write the variables of the
-  application, use every kernel object, print, and shut the system down. The idle task and
-  interrupt handlers are privileged.
+  application, use every kernel object, print, switch the LED, and shut the system down. The
+  idle task and interrupt handlers are privileged.
 - Overflow of the kernel's own stack, which has no guard.
 - Errors that the memory system reports late, such as SError on arm64. They stop the system.
 - Erratum CPU-863 of the ESP32-C6: a misaligned load from code or constants, followed by a store,

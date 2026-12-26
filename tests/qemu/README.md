@@ -69,3 +69,47 @@ BOARD=pico2 scripts/qemu-test.py --runner scripts/run-board.py --jobs 1 \
 
 The target `riscv32imac-unknown-none-elf` runs on the RISC-V cores of the same chip. Add
 `--scenario isolation-pico2` for the attacks that only this chip has.
+
+### Blinky
+
+`blinky` blinks the LED of the board forever, and prints a line for each change. From RAM,
+which leaves flash alone, for as many seconds as `QEMU_TIMEOUT` says:
+
+```bash
+QEMU_TIMEOUT=60 scripts/run-board.py pico2 target/pico2-usb/thumbv8m.main-none-eabi/debug/blinky
+```
+
+It then goes on without a reader, until the next `run-board.py` stops it or the power goes.
+In the test suite too: it is the one scenario after which the board does not go back to
+BOOTSEL by itself. For the ESP32-C6, name that board and its image.
+
+From flash, the board also starts it whenever it gets power. **This replaces the program in
+flash**, so save all of flash first. On a Pico 2 (not the W, whose LED is on the radio chip)
+in BOOTSEL (tried on the Arm cores):
+
+```bash
+picotool save -a before.uf2
+cargo build -p firmware --features pico2-flash --target thumbv8m.main-none-eabi --target-dir target/pico2-flash
+picotool load -v -x target/pico2-flash/thumbv8m.main-none-eabi/debug/blinky -t elf
+```
+
+The text goes to UART0 here: GPIO0, 115200 baud. To go back, hold BOOTSEL while you plug the
+board in, then `picotool load -v -x before.uf2`.
+
+On an ESP32-C6, the ROM can start the image from the beginning of flash, without a boot
+loader. That works on revision v0.1 of the chip; saving and going back have not been tried. The
+LED is that of the ESP32-C6-DevKitC-1, which has 8 MB of flash. `$PORT` is the serial port of the
+board. Do not go on if the first command says that secure boot or flash encryption is on:
+
+```bash
+python -m esptool --chip esp32c6 -p $PORT get_security_info
+python -m esptool --chip esp32c6 -p $PORT -b 921600 read_flash 0 ALL before.bin
+python -m esptool --chip esp32c6 -p $PORT -b 921600 verify_flash 0 before.bin
+cargo build -p firmware --features esp32c6 --target riscv32imac-unknown-none-elf --target-dir target/esp32c6
+python -m esptool --chip esp32c6 elf2image --flash_mode dio --flash_freq 40m --flash_size 8MB \
+    -o target/esp32c6/blinky.bin target/esp32c6/riscv32imac-unknown-none-elf/debug/blinky
+python -m esptool --chip esp32c6 -p $PORT -b 921600 write_flash 0 target/esp32c6/blinky.bin
+```
+
+This overwrites the boot loader and the partition table of the program that was there. To go
+back, use `write_flash 0 before.bin`. Keep that file to yourself: it can hold Wi-Fi passwords.

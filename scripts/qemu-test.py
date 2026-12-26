@@ -277,9 +277,12 @@ def run_self_test() -> int:
         talk = "echo ready; read x; echo got $x; read -t 0.2 y && echo got $y"
         hang = Scenario(name="self-hang", timeout=-4)
         crash = Scenario(name="self-crash")
+        endless = Scenario(name="self-endless", expected_exit=124, ordered_patterns=["on", "off"])
         jobs = [
             (hang, "hung child of the runner is killed", "sleep 60 & wait", False, "timed out"),
             (crash, "crash is not a timeout", "kill -SEGV $$", False, "exit code mismatch"),
+            (endless, "expected timeout passes", "echo on; echo off; exit 124", True, ""),
+            (endless, "end instead of the expected timeout fails", "echo on; echo off", False, "exit code mismatch"),
             *((preempt, *case) for case in cases),
             (echo, "dialogue is sent on cue", talk, True, ""),
             (echo, "missing cue sends nothing", talk.replace("got $x", "lost"), False, "'got a'"),

@@ -1,4 +1,4 @@
-//! Board layer. Each board provides `init`, `putc`, `exit`, and the modules
+//! Board layer. Each board provides `init`, `putc`, `led`, `exit`, and the modules
 //!
 //! - `timer::{start, ack}`: the tick. `ack` ends a timer interrupt and schedules the
 //!   next, or returns false if no tick was due.
@@ -15,7 +15,8 @@
 //! - the symbol `board_abort` for RISC-V and arm64: end after a fault while
 //!   reporting a fault
 //!
-//! `init` prepares clocks, watchdogs and the console. `putc` returns false, without effect,
+//! `init` prepares clocks, watchdogs and the console. `led(on)` switches the LED, and does
+//! nothing on a board without one. Its pin is left alone until the first call. `putc` returns false, without effect,
 //! while there is no room. A console that nobody may be reading drops output after a
 //! while instead, so that the kernel never waits forever. All of this is for the kernel:
 //! tasks cannot reach devices.

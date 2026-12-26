@@ -1,7 +1,7 @@
 //! The console of the Pico 2 on its own USB port: clocks, memory and interrupt line for
 //! `rp2350_usb.rs`, and the LED, which tells how far things have got: it stays
 //! on if the clocks do not start, and then blinks as `Console::light` says. When it stops
-//! changing, the kernel has stopped.
+//! changing, the kernel has stopped. All this until the application uses the LED itself.
 #[path = "rp2350_usb.rs"]
 mod rp2350_usb;
 
@@ -21,13 +21,6 @@ const CLK_USB_CTRL: usize = 0x4001_0060;
 const CLK_USB_ENABLE_FROM_PLL_USB: u32 = 1 << 11;
 const CLK_USB_DIV: usize = 0x4001_0064;
 
-const GPIO_LED: u32 = 1 << 25;
-const GPIO25_CTRL: usize = 0x4002_80CC;
-const FUNCTION_SIO: u32 = 5;
-const PAD_GPIO25: usize = 0x4003_8068;
-const SIO_GPIO_OUT_SET: usize = 0xD000_0018;
-const SIO_GPIO_OUT_CLR: usize = 0xD000_0020;
-const SIO_GPIO_OE_SET: usize = 0xD000_0038;
 /// The machine timer of the RISC-V cores counts microseconds for the Arm cores too.
 const SIO_MTIME: usize = 0xD000_01B0;
 
@@ -84,6 +77,8 @@ static mut OUTPUT: [u8; BUFFER] = [0; BUFFER];
 static mut CONSOLE: MaybeUninit<Console<Chip>> = MaybeUninit::uninit();
 #[link_section = ".bss.kernel"]
 static mut STARTED: bool = false;
+#[link_section = ".bss.kernel"]
+static mut LED_GIVEN_UP: bool = false;
 
 /// None if the kernel fails before `start`.
 fn console() -> Option<&'static mut Console<Chip>> {
@@ -91,18 +86,6 @@ fn console() -> Option<&'static mut Console<Chip>> {
     // exception is a fault in the driver itself, which then does no more than
     // fill the buffer: see `Console::poll`.
     unsafe { STARTED.then(|| (*(&raw mut CONSOLE)).assume_init_mut()) }
-}
-
-/// Turn on the LED. It stays on if the clocks do not start.
-///
-/// # Safety
-/// Call only from `init`.
-pub unsafe fn early() {
-    end_reset(super::RESET_IO_BANK0 | super::RESET_PADS_BANK0);
-    write(SIO_GPIO_OUT_SET, GPIO_LED);
-    write(SIO_GPIO_OE_SET, GPIO_LED);
-    write(GPIO25_CTRL, FUNCTION_SIO);
-    write(PAD_GPIO25 + CLEAR, super::PAD_ISOLATED);
 }
 
 /// Connect to the host, and give it some time to open the port.
@@ -136,9 +119,16 @@ pub unsafe fn start() {
 }
 
 fn show(console: &mut Console<Chip>) {
-    let register = if console.light() { SIO_GPIO_OUT_SET } else { SIO_GPIO_OUT_CLR };
-    // SAFETY: changes only the LED.
-    unsafe { write(register, GPIO_LED) };
+    // SAFETY: only the kernel gets here, and no kernel entry interrupts another.
+    if unsafe { !LED_GIVEN_UP } {
+        super::set_led(console.light());
+    }
+}
+
+/// From now on the LED is the application's.
+pub fn give_up_led() {
+    // SAFETY: as in `show`.
+    unsafe { LED_GIVEN_UP = true };
 }
 
 /// Serve the port. To be called at each timer tick.

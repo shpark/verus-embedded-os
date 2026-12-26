@@ -17,6 +17,9 @@ pub fn init() {
     uart::enable();
 }
 
+/// This machine has no LED.
+pub fn led(_on: bool) {}
+
 pub mod irq {
     //! GICv2. Lines are interrupt IDs, so SPI `n` is line `32 + n`.
     const GICD_CTLR: *mut u32 = 0x0800_0000 as *mut u32;

@@ -3,6 +3,8 @@
 //! enters with every peripheral in reset but those that it uses, and leaves core 1
 //! asleep in the ROM, where tasks cannot reach what would wake it.
 //!
+//! The LED is on GPIO25, lit while the pin is high. (On a Pico 2 W the radio chip has it.)
+//!
 //! With the feature `pico2-usb` the console is a serial port on the USB connector instead.
 #![cfg_attr(feature = "pico2-usb", allow(dead_code))] // UART0
 #[cfg(not(feature = "pico2-usb"))]
@@ -84,8 +86,13 @@ const GPIO0_CTRL: usize = 0x4002_8004;
 const GPIO1_CTRL: usize = 0x4002_800C;
 const FUNCTION_UART: u32 = 2;
 
+const GPIO25_CTRL: usize = 0x4002_80CC;
+/// The pin follows the SIO registers below.
+const FUNCTION_SIO: u32 = 5;
+
 const PAD_GPIO0: usize = 0x4003_8004;
 const PAD_GPIO1: usize = 0x4003_8008;
+const PAD_GPIO25: usize = 0x4003_8068;
 const PAD_ISOLATED: u32 = 1 << 8;
 const PAD_INPUT: u32 = 1 << 6;
 const PAD_PULL_UP: u32 = 1 << 3;
@@ -119,6 +126,11 @@ const WATCHDOG_SCRATCH2: usize = 0x400D_8014;
 /// Control registers of tick generators, each followed by the length of its tick.
 const TICKS_WATCHDOG: usize = 0x4010_8030;
 const TICKS_RISCV: usize = 0x4010_803C;
+
+const SIO_GPIO_OUT_SET: usize = 0xD000_0018;
+const SIO_GPIO_OUT_CLR: usize = 0xD000_0020;
+const SIO_GPIO_OE_SET: usize = 0xD000_0038;
+const GPIO_LED: u32 = 1 << 25;
 
 const XOSC_MHZ: u32 = 12;
 /// The clock of the CPU: from 12 MHz times 125, divided by 5 and by 2.
@@ -179,8 +191,9 @@ pub fn init() {
     // SAFETY: fixed registers, used in the order of the datasheet. Nothing else runs yet.
     unsafe {
         write(WATCHDOG_CTRL + CLEAR, WATCHDOG_ENABLE);
+        // It shows how far things have got, and stays on if the clocks do not start.
         #[cfg(feature = "pico2-usb")]
-        uart::early();
+        start_led(true);
         start_clocks();
         // The boot ROM is the only code outside of the image, and runs in Non-secure
         // state too, where the MPU regions of tasks do not count.
@@ -191,6 +204,27 @@ pub fn init() {
         #[cfg(not(feature = "pico2-usb"))]
         start_uart();
     }
+}
+
+/// The pad comes last, so that the pin starts out as wanted. Can be repeated.
+unsafe fn start_led(on: bool) {
+    end_reset(RESET_IO_BANK0 | RESET_PADS_BANK0);
+    set_led(on);
+    write(SIO_GPIO_OE_SET, GPIO_LED);
+    write(GPIO25_CTRL, FUNCTION_SIO);
+    write(PAD_GPIO25 + CLEAR, PAD_ISOLATED);
+}
+
+fn set_led(on: bool) {
+    // SAFETY: changes only the LED.
+    unsafe { write(if on { SIO_GPIO_OUT_SET } else { SIO_GPIO_OUT_CLR }, GPIO_LED) };
+}
+
+pub fn led(on: bool) {
+    #[cfg(feature = "pico2-usb")]
+    uart::give_up_led();
+    // SAFETY: fixed registers, which only the kernel uses.
+    unsafe { start_led(on) };
 }
 
 #[cfg(not(feature = "pico2-usb"))]

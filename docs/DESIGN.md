@@ -44,7 +44,7 @@ RISC-V, page tables on arm64, the MPU on Armv8-M.
 kernel's memory or to another task's stack. The layout comes from the linker, and is
 checked at boot. Every region is a power of two in size and starts at a multiple of it,
 since the PMP of some chips can express nothing else. `protect.rs` computes the words for the
-PMP and MPU registers, and is proven to give a task exactly these regions. Tasks reach the kernel, the console and the clock only by system call.
+PMP and MPU registers, and is proven to give a task exactly these regions. Tasks reach the kernel, the console, the LED and the clock only by system call.
 They share the variables of the application, so isolation is
 between a task and the kernel, and between stacks, not between the data of two tasks.
 

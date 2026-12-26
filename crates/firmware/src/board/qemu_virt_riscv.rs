@@ -25,6 +25,9 @@ pub fn putc(b: u8) -> bool {
     }
 }
 
+/// This machine has no LED.
+pub fn led(_on: bool) {}
+
 /// End emulation with an exit code.
 pub fn exit(code: u16) -> ! {
     let v = if code == 0 { 0x5555 } else { ((code as u32) << 16) | 0x3333 };

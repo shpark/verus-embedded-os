@@ -27,6 +27,7 @@ const SYS_STOP: usize = 8;
 const SYS_TICKS: usize = 9;
 const SYS_PUTC: usize = 10;
 const SYS_SHUTDOWN: usize = 11;
+const SYS_LED: usize = 12;
 
 pub type Entry = extern "C" fn() -> !;
 
@@ -244,6 +245,10 @@ pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
                     arch::set_result(context(current), [0, board::putc(a as u8) as usize]);
                     return context(current);
                 }
+                SYS_LED => {
+                    board::led(a != 0);
+                    return context(current);
+                }
                 SYS_SHUTDOWN => board::exit(a as u16),
                 _ => {
                     let what = "unknown system call";
@@ -337,6 +342,11 @@ pub fn stop() -> ! {
 pub fn shutdown(code: u16) -> ! {
     arch::syscall(SYS_SHUTDOWN, [code as usize, 0, 0]);
     unreachable!()
+}
+
+/// Switch the LED of the board, if it has one.
+pub fn led(on: bool) {
+    arch::syscall(SYS_LED, [on as usize, 0, 0]);
 }
 
 /// Print one byte, or return false if the console has no room.
