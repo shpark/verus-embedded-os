@@ -275,7 +275,7 @@ pub mod clock {
         }
     }
 
-    /// Only for the kernel.
+    /// As configured, not measured. Only for the kernel.
     pub fn cpu_hz() -> u32 {
         HZ
     }

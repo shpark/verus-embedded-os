@@ -26,20 +26,24 @@ microseconds, average / maximum:
 
 | | ESP32-C6, 40 MHz | Pico 2, Arm, 150 MHz | Pico 2, RISC-V, 150 MHz |
 |---|---|---|---|
-| Event to task, nothing else to do | 24.1 / 38.0 | 5.9 / 10.5 | 5.2 / 9.7 |
-| Event to task, under load | 32.1 / 58.3 | 7.6 / 14.5 | 7.1 / 14.4 |
+| Quiet: event to task | 24.1 / 38.0 | 5.9 / 10.5 | 5.2 / 9.7 |
+| of it: event to handler | 4.1 / 17.7 | 1.0 / 4.8 | 0.8 / 4.8 |
+| of it: handler to task | 20.0 / 34.0 | 4.9 / 9.5 | 4.4 / 8.9 |
+| Load: event to task | 32.1 / 58.3 | 7.6 / 14.5 | 7.1 / 14.4 |
 | of it: event to handler | 11.9 / 38.3 | 2.7 / 9.5 | 2.6 / 5.8 |
 | of it: handler to task | 20.3 / 35.9 | 4.9 / 9.9 | 4.5 / 9.4 |
-| Two readings of the clock in a row, under load | 6.4 / 22.5 | 1.4 / 6.4 | 1.4 / 6.4 |
-| Event to task in a debug build, under load | 166 / 261 | 42.0 / 80.9 | 34.4 / 68.6 |
+| Load: two readings of the clock in a row | 6.4 / 22.5 | 1.4 / 6.4 | 1.4 / 6.4 |
+| Load, debug build: event to task | 166 / 261 | 42.0 / 80.9 | 34.4 / 68.6 |
 
 - The worst of three runs, each with 3000 alarms at other random times. The two parts need not have their maximum in
   the same round.
+- Quiet: all other tasks are blocked, but the tick of the kernel still comes every millisecond.
 - Load: three less urgent tasks that make system calls without end. It delays the handler, since an
-  interrupt waits for the kernel entry before it. It hardly changes the way from the handler to the task.
+  interrupt waits for the kernel entry before it. The way from the handler to the task hardly changes.
 - The task reads the clock by a system call, whose time is part of the results. Nothing is subtracted.
 - The clock is the timer itself. It counts at 20 MHz on the ESP32-C6, and at 150 MHz on the Pico 2.
-- Our images leave the CPU of the ESP32-C6 at the 40 MHz that the ROM sets. It can run at 160 MHz [?].
+- The speed of the CPU: measured on the ESP32-C6, where our images leave what the ROM sets. It can run at
+  160 MHz [?]. On the Pico 2, 150 MHz is what the kernel configures, not a measurement.
 - These are measurements, not bounds: still nothing is proven about timing.
 
 **Open: from the edge of a pin.** The edge must come from hardware, such as PWM. If a timer handler sets
