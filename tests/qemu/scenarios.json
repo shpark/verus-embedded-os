@@ -1,0 +1,55 @@
+[
+  {
+    "name": "boot",
+    "description": "Skeleton smoke test: boots on QEMU virt, prints boot banner, exits 0 cleanly.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 10,
+    "must_contain": [
+      "verus-kernel: boot ok"
+    ],
+    "must_not_contain": [
+      "PANIC:"
+    ]
+  },
+  {
+    "name": "m1-preempt",
+    "description": "M1 milestone: lower-priority task is preempted by timer tick in favor of higher-priority task, then resumes and exits cleanly.",
+    "enabled_by_default": false,
+    "expected_exit": 0,
+    "timeout": 10,
+    "must_contain": [
+      "verus-kernel: boot ok",
+      "m1: pass"
+    ],
+    "must_not_contain": [
+      "PANIC:"
+    ],
+    "ordered_patterns": [
+      "task:low start",
+      "task:high run",
+      "task:low resume",
+      "m1: pass"
+    ]
+  },
+  {
+    "name": "m1-sleep-wake",
+    "description": "M1 sleep/wake scenario: high-priority task sleeps, low-priority task runs while it sleeps, timer wakes high-priority task to preempt low.",
+    "enabled_by_default": false,
+    "expected_exit": 0,
+    "timeout": 10,
+    "must_contain": [
+      "verus-kernel: boot ok",
+      "m1: pass"
+    ],
+    "must_not_contain": [
+      "PANIC:"
+    ],
+    "ordered_patterns": [
+      "task:high sleep",
+      "task:low run",
+      "task:high wake",
+      "m1: pass"
+    ]
+  }
+]
