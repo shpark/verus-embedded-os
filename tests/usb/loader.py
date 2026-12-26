@@ -39,13 +39,19 @@ class Fake:
         (self.root / "dev/ttyACM7").symlink_to(os.ttyname(slave))
         pico2.USB, pico2.DEV = str(self.root / "sys"), str(self.root / "dev")
         os.environ["PATH"] = f"{self.root}/bin:{os.environ['PATH']}"
+        self.node = self.root / "dev/bus/usb/003/042"
+        self.node.parent.mkdir(parents=True)
         tool = self.root / "bin/picotool"
-        tool.write_text(f'#!/bin/sh\necho "$@" >{self.root}/called\nexit $(cat {self.root}/status)\n')
+        tool.write_text(f'#!/bin/sh\n[ -w {self.node} ] || exit 9\necho "$@" >{self.root}/called\nexit $(cat {self.root}/status)\n')
         tool.chmod(0o755)
         (self.root / "status").write_text("0")
 
     def device(self, socket, ids):
         """Something is plugged into a socket, or has turned into something else."""
+        # Linux grants access only a little later.
+        self.node.touch()
+        self.node.chmod(0)
+        threading.Timer(0.2, lambda: self.node.exists() and self.node.chmod(0o600)).start()
         path = self.root / "sys" / socket
         path.mkdir(parents=True, exist_ok=True)
         for name in ("product", "idProduct", "idVendor"):

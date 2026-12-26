@@ -2,7 +2,7 @@
 
 A small preemptive RTOS kernel in Rust whose core is verified with
 [Verus](https://github.com/verus-lang/verus). It runs on RV32, RV64, arm64 and
-Armv8-M in QEMU, and on the ESP32-C6, on one core.
+Armv8-M in QEMU, and on the ESP32-C6 and the Raspberry Pi Pico 2, on one core.
 
 - Fixed-priority scheduling, round-robin within a priority
 - Sleep, counting semaphores, message queues, and mutexes with priority inheritance

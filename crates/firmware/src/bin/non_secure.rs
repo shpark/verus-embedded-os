@@ -8,9 +8,10 @@ use firmware::{println, tasks};
 
 firmware::app!(tasks: [(1, observer), (3, fugitive), (2, bystander)], setup: setup);
 
-/// External memory of the machine, which the kernel does not use.
+/// Memory that the kernel does not use: on the machine of QEMU external memory, on the
+/// Pico 2 the last bank of its RAM.
 #[cfg(target_arch = "arm")]
-const ROM: usize = 0x8000_0000;
+const ROM: usize = if cfg!(board = "pico2") { 0x2008_1000 } else { 0x8000_0000 };
 
 fn setup() {
     #[cfg(target_arch = "arm")]

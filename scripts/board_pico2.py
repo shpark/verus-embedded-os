@@ -106,16 +106,27 @@ def open_port(device, deadline, baud=termios.B115200):
     return port
 
 
+def accessible(device):
+    """Whether we may use a USB device. Linux grants that shortly after it appears."""
+    bus, number = attribute(device, "busnum"), attribute(device, "devnum")
+    return bool(bus and number) and os.access(f"{DEV}/bus/usb/{bus:0>3}/{number:0>3}", os.W_OK)
+
+
 def find_bootsel():
     """The board in BOOTSEL. One that still runs an image of ours is asked to go there."""
     start = time.monotonic()
     asked = False
+    patience = 2  # then `picotool` can say what is wrong
     while (waited := time.monotonic() - start) < 8:
         found = devices(BOOTSEL)
         if len(found) > 1:
             raise RuntimeError("more than one board in BOOTSEL")
         if found:
-            return found[0]
+            if accessible(found[0]) or patience <= 0:
+                return found[0]
+            patience -= 0.05
+            time.sleep(0.05)
+            continue
         running = devices(CONSOLE)
         # It may be about to go by itself, after the image before this one.
         if waited > 1 and len(running) == 1 and not asked:

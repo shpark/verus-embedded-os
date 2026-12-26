@@ -21,16 +21,19 @@ The proofs assume these are correct:
   helpers above it, the statements in `theorems.rs`, the context and isolation theorems
   with the definitions they use, and the contracts of the public methods of `Kernel` and
   `Dispatcher`. Read these to judge the proof
-- The linker scripts and the hardware, which is QEMU and one ESP32-C6. The ports rely on:
+- The linker scripts and the hardware, which is QEMU, one ESP32-C6 and one Raspberry Pi Pico 2. The ports rely on:
   - RISC-V `virt`: UART usable without setup, 10 MHz timer clock
   - arm64 `virt`: entry at EL1 with the MMU off, UART usable without setup for output,
     and caches that need no invalidation before they are turned on
   - `mps2-an505`: Secure state, 20 MHz system clock
   - ESP32-C6: 40 MHz crystal, the pins of UART0 as they are at reset, and that nothing
     runs on its second, low-power CPU, which the PMP does not limit
-  - `pico2-usb`, tried only against models of the USB controller so far: the controller can
-    access no memory but its own, and `rp2350_usb.rs` runs only in kernel entries,
-    which do not interrupt each other
+  - Pico 2: 12 MHz crystal, and that its second core stays in the boot ROM, which nothing in
+    the kernel limits. By default, Secure tasks on Arm pass the chip's own filters
+    to most devices, so there only the MPU keeps them away
+  - `pico2-usb`: the USB controller can access no memory but its own, and `rp2350_usb.rs`
+    runs only in kernel entries, which do not interrupt each other. A fault inside it
+    shows only as an exit status
 - That nothing gets around the protection of the CPU: no task controls a device that
   can access memory by itself, and the linker script gives no byte two addresses
 
