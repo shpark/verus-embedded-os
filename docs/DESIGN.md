@@ -99,6 +99,8 @@ Illustrative times, in the order of the test `src/bin/mutex.rs`.
 
 ## What is proven
 
+[PROOFS.md](PROOFS.md) introduces the proofs to readers new to Verus. This is the summary.
+
 ![What the proof says](figures/refinement.svg)
 
 `State` in `spec.rs` is the abstract kernel state, and `next` says which state
@@ -124,6 +126,7 @@ derives from `next` alone:
 | A saved context is restored exactly, and saving touches nothing else | `context::riscv_context_survives`, `arm64_context_survives`, `v8m_context_survives` |
 | Save areas are aligned, in the kernel's memory, and apart from each other | `memory::save_areas_are_apart` |
 | A task cannot access the kernel's memory or another stack, nor execute what any task can write | `memory::tasks_are_isolated` |
+| The PMP and MPU words of a task give it no access to the kernel's memory or another stack | `protect::pmp_isolates`, `mpu_isolates` |
 | Each call gets its result exactly once | `Dispatcher::call`, `resume` |
 | A stopped task never runs again, and its stop changes nothing else | `stopped_for_good`, `stop_is_contained` |
 | No task waits for something that is available | `no_lost_wakeup` |
