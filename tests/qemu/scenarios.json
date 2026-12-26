@@ -407,5 +407,123 @@
       "non-secure: pass"
     ],
     "max_matches": {"FAULT": 1}
+  },
+  {
+    "name": "beacon",
+    "image": "beacon",
+    "description": "Sample: a monitor notices that a task has fallen silent and starts its standby.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "PANIC",
+      "unnoticed"
+    ],
+    "ordered_patterns": [
+      "beacon: main \\.-",
+      "beacon: main \\.-",
+      "FAULT: task \\d stopped",
+      "beacon: main is silent, standby takes over",
+      "beacon: standby -\\.\\.\\.",
+      "beacon: standby -\\.\\.\\.",
+      "beacon: standby works"
+    ],
+    "max_matches": {
+      "FAULT": 1,
+      "beacon: main \\.-": 2
+    }
+  },
+  {
+    "name": "philosophers",
+    "image": "philosophers",
+    "description": "Sample: five tasks share five mutexes, and a fixed order of locking keeps them from waiting forever.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "PANIC",
+      "FAULT"
+    ],
+    "must_contain": [
+      "^[E. ]*E[E. ]*E[E. ]*$"
+    ],
+    "ordered_patterns": [
+      "philosophers: dinner for 5",
+      "^philosopher 0: 5 meals",
+      "^philosopher 1: 5 meals",
+      "^philosopher 2: 5 meals",
+      "^philosopher 3: 5 meals",
+      "^philosopher 4: 5 meals",
+      "philosophers: all have eaten"
+    ]
+  },
+  {
+    "name": "console",
+    "image": "console",
+    "description": "Sample: a shell goes on while other tasks crash on command. One of the three crashes is a panic.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "unnoticed",
+      "PANIC in the kernel"
+    ],
+    "ordered_patterns": [
+      "LED blinks",
+      "FAULT: task \\d stopped",
+      "still here, 2 helpers left",
+      "FAULT: task \\d stopped: stack overflow",
+      "still here, 1 helpers left",
+      "PANIC: panicked",
+      "a bug in a helper",
+      "still here, 0 helpers left",
+      "no helper left",
+      "LED changed \\d+ times",
+      "LED off",
+      "led on \\| led off",
+      "console: bye"
+    ],
+    "max_matches": {
+      "FAULT": 2,
+      "PANIC": 1
+    },
+    "dialogue": [
+      [
+        "type help\\n> ",
+        "help\n"
+      ],
+      [
+        "quit\\n> ",
+        "blink 10\r"
+      ],
+      [
+        "LED blinks\\n> ",
+        "crash\n"
+      ],
+      [
+        "2 helpers left\\n> ",
+        "crash\n"
+      ],
+      [
+        "1 helpers left\\n> ",
+        "crash\n"
+      ],
+      [
+        "0 helpers left\\n> ",
+        "crash\n"
+      ],
+      [
+        "never runs again\\n> ",
+        "uptime\n"
+      ],
+      [
+        "times\\n> ",
+        "xled off\b\b\b\b\u007f\u007f\u007f\u007fled off\n"
+      ],
+      [
+        "LED off\\n> ",
+        "this line is longer than the forty characters that the shell keeps\nquit\n"
+      ]
+    ]
   }
 ]

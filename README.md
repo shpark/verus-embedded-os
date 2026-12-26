@@ -76,7 +76,19 @@ fn received(interrupt: &mut Interrupt) {
 }
 ```
 
-The programs in `crates/firmware/src/bin` are complete examples.
+## Samples
+
+- [blinky](crates/firmware/src/bin/blinky.rs): blinks the LED, forever
+- [console](crates/firmware/src/bin/console.rs): a small shell with input by interrupt. Its
+  `crash` command breaks a task, and the shell and the LED go on
+- [philosophers](crates/firmware/src/bin/philosophers.rs): five tasks share five mutexes, and
+  the order of locking keeps them from waiting forever
+- [beacon](crates/firmware/src/bin/beacon.rs): flashes Morse code. When the transmitter
+  crashes, a monitor notices the silence and starts a spare
+
+`blinky` has run on the Pico 2 and the ESP32-C6. The other three have run only in QEMU; they
+build for both boards, but nobody has tried them there. See [Samples](tests/qemu/README.md#samples)
+for how to run them. The other programs in `crates/firmware/src/bin` are tests.
 
 ## Documentation
 

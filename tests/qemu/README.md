@@ -46,6 +46,41 @@ the guest's console once the output since the previous text matches the pattern.
 
 `scripts/check.sh` runs every default scenario on each supported target.
 
+`scripts/firmware-mutants.py` gives each scenario only 4 seconds. One that should end by itself
+must be faster than that, or it fails there without any planted bug, and every bug seems caught.
+
+## Samples
+
+In QEMU, on any of the four targets:
+
+```bash
+cargo run -p firmware --bin beacon --target riscv32imac-unknown-none-elf
+cargo run -p firmware --bin philosophers --target riscv32imac-unknown-none-elf
+```
+
+`console` needs a keyboard, and more than the usual ten seconds. Type `help` for its commands
+and `quit` to end it:
+
+```bash
+cargo build -p firmware --bin console --target riscv32imac-unknown-none-elf
+QEMU_STDIN=1 QEMU_TIMEOUT=600 scripts/run-qemu.sh target/riscv32imac-unknown-none-elf/debug/console
+```
+
+On a board, build as shown in the next section. Then, for the Pico 2 or the ESP32-C6:
+
+```bash
+QEMU_STDIN=1 QEMU_TIMEOUT=600 scripts/run-board.py pico2 target/pico2-usb/thumbv8m.main-none-eabi/debug/console
+QEMU_STDIN=1 QEMU_TIMEOUT=600 python scripts/run-board.py esp32c6 \
+    target/esp32c6/riscv32imac-unknown-none-elf/debug/console
+```
+
+The same goes for `beacon` and `philosophers`, which need no `QEMU_STDIN`. A line that you type
+is sent when you press Enter, and shows twice: the shell echoes it too. **None of these three
+has run on a board yet**; they were only built for them. For `blinky`, see [Blinky](#blinky).
+
+The test of `console` does not wait for the LED to blink. To check that by hand, type
+`blink 100` and then `uptime` twice.
+
 ## Boot firmware
 
 `QEMU_BOOT` makes `scripts/run-qemu.sh` start an arm64 kernel in the way of a real machine,
