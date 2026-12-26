@@ -5,3 +5,6 @@ REGION_ALIAS(CODE, RAM)
 REGION_ALIAS(CONST, RAM)
 REGION_ALIAS(LOAD, RAM)
 INCLUDE sections.ld
+/* For the header in arch/arm64/boot.rs, which must come first and asks for this address. */
+__image_size = __app_end - __text_start;
+ASSERT(_start == __text_start && _start == 0x40080000, "the image header is misplaced")

@@ -46,6 +46,18 @@ the guest's console once the output since the previous text matches the pattern.
 
 `scripts/check.sh` runs every default scenario on each supported target.
 
+## Boot firmware
+
+`QEMU_BOOT` makes `scripts/run-qemu.sh` start an arm64 kernel in the way of a real machine,
+from a Linux Image and at EL2. `image` needs nothing else. `u-boot` and `tf-a` (which starts
+U-Boot) need `scripts/install-boot-firmware.sh` once, and a longer timeout:
+
+```bash
+QEMU_BOOT=tf-a scripts/qemu-test.py --timeout 20 --elf-dir target/aarch64-unknown-none-softfloat/debug
+```
+
+`scripts/check.sh` runs all three. It skips the last two, and says so, if the firmware is missing.
+
 ## On a board
 
 `scripts/run-board.py` loads an image into the RAM of a board and leaves its flash alone.

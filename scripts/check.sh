@@ -62,6 +62,16 @@ firmware() {
     # A core like those of microcontrollers.
     targets+=(small-rv32)
     QEMU_CPU=small scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" >"$logs/small-rv32" 2>&1 & pids+=($!)
+    # The standard ways to boot arm64.
+    for b in image u-boot tf-a; do
+        targets+=("arm64-$b")
+        if [ "$b" != image ] && [ ! -d "$BOOT_FIRMWARE" ]; then
+            echo "SKIPPED: needs scripts/install-boot-firmware.sh" >"$logs/arm64-$b" & pids+=($!)
+            continue
+        fi
+        # The firmware takes its time before the kernel starts.
+        QEMU_BOOT=$b scripts/qemu-test.py --timeout 20 --elf-dir "target/${targets[2]}/debug" >"$logs/arm64-$b" 2>&1 & pids+=($!)
+    done
     for t in "${!targets[@]}"; do
         wait "${pids[$t]}" || rc=1
         echo "-- ${targets[$t]}"; cat "$logs/${targets[$t]}"

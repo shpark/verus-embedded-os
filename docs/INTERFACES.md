@@ -32,7 +32,7 @@ share a target. A new CPU family also needs a module in `arch/`, and its target 
 | RV32IMAC | ESP32-C6, on the chip | works from RAM; from flash, only `blinky` was tried |
 | RV32IMAC and Armv8-M | Raspberry Pi Pico 2, on the chip | works from RAM with the USB console; from flash, only `blinky` on Arm was tried; the text on UART0 is untested |
 | RV64IMAC | QEMU `virt` | works |
-| arm64 (EL1 and EL0) | QEMU `virt` | works |
+| arm64 (EL1 and EL0) | QEMU `virt` | works, also as a Linux Image started by U-Boot, with or without TF-A |
 | Armv8-M Mainline (Secure) | QEMU `mps2-an505` | works |
 
 `kernel-core` must stay free of `target_arch` and of assumptions about the

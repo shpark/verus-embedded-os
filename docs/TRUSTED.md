@@ -23,8 +23,10 @@ The proofs assume these are correct:
   `Dispatcher`. Read these to judge the proof
 - The linker scripts and the hardware, which is QEMU, one ESP32-C6 and one Raspberry Pi Pico 2. The ports rely on:
   - RISC-V `virt`: UART usable without setup, 10 MHz timer clock
-  - arm64 `virt`: entry at EL1 with the MMU off, UART usable without setup for output,
-    and caches that need no invalidation before they are turned on
+  - arm64 `virt`: entry as arm64 Linux wants it: at EL2 or EL1, with the MMU and data cache
+    off, the image clean to the point of coherency, and at the address that its header asks
+    for. Boot code checks the level and the address. UART usable without setup for output.
+    Firmware that stays at EL3, such as TF-A, is trusted too
   - `mps2-an505`: Secure state, 20 MHz system clock
   - ESP32-C6: 40 MHz crystal, the pins of UART0 as they are at reset, and that nothing
     runs on its second, low-power CPU, which the PMP does not limit

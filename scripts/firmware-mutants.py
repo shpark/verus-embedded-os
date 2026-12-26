@@ -13,6 +13,7 @@ JOBS = int(os.environ.get("MUTANT_JOBS", min(6, (os.cpu_count() or 4) // 4 or 1)
 RV32, RV64 = "riscv32imac-unknown-none-elf", "riscv64imac-unknown-none-elf"
 SMALL = "small " + RV32 # run with QEMU_CPU=small
 ARM64, V8M = "aarch64-unknown-none-softfloat", "thumbv8m.main-none-eabi"
+IMAGE = "image " + ARM64 # run with QEMU_BOOT=image
 
 GRANT = "    if next.index != current {\n        arch::grant_stack(system.layout.stack(next.index));\n    }\n"
 
@@ -46,6 +47,10 @@ MUTANTS = {
     "v8m-non-secure-free": (V8M, "arch/armv8m/mod.rs", """    MPU_CTRL_NS.write_volatile(1);\n    asm!("msr control_ns, {}", in(reg) CONTROL_UNPRIVILEGED);\n""", ""),
     "v8m-current-not-updated": (V8M, "arch/armv8m/mod.rs", "    CURRENT = kernel_entry(why);\n    CURRENT\n", "    kernel_entry(why)\n"),
     "v8m-breakpoint-fatal": (V8M, "arch/armv8m/boot.rs", "    .word fault_entry           @ NMI\n    .rept 5 ", "    .word fault_entry           @ NMI\n    .word fault_entry\n    .rept 4 "),
+    "arm64-stays-at-el2": (IMAGE, "arch/arm64/boot.rs", "    mov x0, #0x3c5 ", "    mov x0, #0x3c9 "),
+    "arm64-el1-is-aarch32": (IMAGE, "arch/arm64/boot.rs", "    mov x0, #(1 << 31) ", "    mov x0, #0 "),
+    "arm64-stage-2-on": (IMAGE, "arch/arm64/boot.rs", "    msr hcr_el2, x0\n", "    orr x0, x0, #1\n    msr hcr_el2, x0\n"),
+    "arm64-wrong-offset": (IMAGE, "arch/arm64/boot.rs", ".quad 0x80000 ", ".quad 0x90000 "),
 }
 
 
@@ -54,12 +59,13 @@ def run(name, base):
     tree = base / name
     shutil.copytree(ROOT, tree, ignore=lambda d, names: {".git", ".worktrees", "target"} & set(names) if Path(d) == ROOT else set())
     path = tree / "crates/firmware/src" / file
-    cpu, target = target.split() if " " in target else ("", target)
+    mode, target = target.split() if " " in target else ("", target)
     text = path.read_text()
     if text.count(old) != 1:
         return False, f"BROKEN MUTANT: text occurs {text.count(old)} times in {file}"
     path.write_text(text.replace(old, new))
-    env = dict(os.environ, CARGO_BUILD_JOBS="4", CARGO_TARGET_DIR=str(tree / "target"), QEMU_CPU=cpu)
+    env = dict(os.environ, CARGO_BUILD_JOBS="4", CARGO_TARGET_DIR=str(tree / "target"), QEMU_CPU="small" if mode == "small" else "",
+               QEMU_BOOT="image" if mode == "image" else "")
     build = subprocess.run(["cargo", "build", "-q", "-p", "firmware", "--locked", "--target", target],
                            cwd=tree, env=env, capture_output=True, text=True)
     if build.returncode:
