@@ -79,17 +79,18 @@ def _(w):
 
 
 @waveform("inheritance", "Priority inheritance through two mutexes",
-          "Four tasks with priorities high 4, mid 3, link 2 and low 1. Low holds mutex A. Link holds B and waits for A from 8. High waits for B from 6. "
-          "Mid is ready from 10. Low runs at priority 4 until it unlocks A at 18. Link then runs at priority 4 until it unlocks B at 22. High runs until 26. Only then mid runs.",
+          "Four tasks with priorities high 4, mid 3, link 2 and low 1. Low holds mutex A. Link holds B. High waits for B from 7, and link waits for A from 8. "
+          "Mid is ready from 10. Low runs at priority 4 until it unlocks A at 18. Link then runs at priority 4 until it unlocks B at 22. High runs until 26. Only then mid runs. "
+          "After unlocking, low and link are ready again at their own priorities.",
           "Mid outranks low and link, yet waits: both inherit the priority of high while high depends on them. "
-          "Grey: running. Empty box: ready. Line: blocked or finished. Illustrative times, in the order of the test src/bin/mutex.rs.",
-          scale=[(0, 0), (30, 620)], unit="ticks", ticks=[0, 4, 6, 8, 10, 18, 22, 26, 30])
+          "Grey: running. Empty box: ready. Line: blocked or asleep. Illustrative times, in the order of the test src/bin/mutex.rs.",
+          scale=[(0, 0), (30, 620)], unit="ticks", ticks=[0, 4, 7, 10, 18, 22, 26, 30])
 def _(w):
     w.lane("High (4)", [(6, 7, "run", ""), (22, 26, "run", "has B")])
     w.lane("Mid (3)", [(10, 26, "wait", "ready"), (26, 30, "run", "mid")])
-    w.lane("Link (2)", [(4, 6, "run", ""), (6, 7, "wait", ""), (7, 8, "run", ""), (18, 22, "run", "has A, B")])
-    w.lane("Low (1)", [(0, 4, "run", "has A"), (4, 8, "wait", ""), (8, 18, "run", "has A, runs at 4")])
-    w.span(8, 22, "boosted to 4")
+    w.lane("Link (2)", [(4, 6, "run", ""), (6, 7, "wait", ""), (7, 8, "run", ""), (18, 22, "run", "has A, B"), (22, 30, "wait", "ready")])
+    w.lane("Low (1)", [(0, 4, "run", "has A"), (4, 8, "wait", ""), (8, 18, "run", "has A"), (18, 30, "wait", "ready")])
+    w.span(7, 22, "link and low run at priority 4")
 
 
 @figure("frames", "Saved context of a task",
@@ -115,7 +116,7 @@ def _(f):
         "Top row: abstract state before, an arrow named next, abstract state after. Bottom row: Kernel before, an arrow named step(event), Kernel after. "
         "Vertical arrows named view lead from each Kernel to its abstract state.",
         "For every event, running step and then taking the abstract view gives a state that next allows. "
-        "All other properties are proven about next, without looking at the code.")
+        "The other properties are proven about the abstract states, without looking at the code.")
 def _(f):
     w, h, dx, dy = 190, 58, 350, 130
     for x, when in ((0, "before"), (dx, "after")):

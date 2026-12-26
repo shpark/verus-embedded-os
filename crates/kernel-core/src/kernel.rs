@@ -135,7 +135,7 @@ pub open spec fn wait_ok(s: State, t: int) -> bool {
     match s.wait[t] {
         Wait::Nothing => true,
         Wait::Semaphore(i) => i < MAX_SEMAPHORES && s.semaphores[i as int] == 0,
-        Wait::Mutex(i) => i < MAX_MUTEXES && s.owners[i as int] is Some,
+        Wait::Mutex(i) => i < MAX_MUTEXES && (s.owners[i as int] matches Some(o) && o != t),
         Wait::Room(i) => i < MAX_QUEUES && s.queues[i as int].len() == QUEUE_CAPACITY,
         Wait::Message(i) => i < MAX_QUEUES && s.queues[i as int].len() == 0,
     }
@@ -162,6 +162,8 @@ impl State {
         // A task waits for an object iff the scheduler has it blocked and it is in the list.
         &&& forall|t: int| 0 <= t < self.tasks() ==> (self.sched.sleep[t] == -1 <==> #[trigger] self.wait[t] != Wait::Nothing)
         &&& forall|t: int| self.tasks() <= t < MAX_TASKS ==> #[trigger] self.wait[t] == Wait::Nothing
+        // What a task waits for is handed to it later, so its call is not refused.
+        &&& forall|t: int| 0 <= t < MAX_TASKS && #[trigger] self.wait[t] != Wait::Nothing ==> self.status[t] == Status::Done
         &&& self.blocked.no_duplicates()
         &&& forall|k: int| 0 <= k < self.blocked.len() ==> 0 <= #[trigger] self.blocked[k] < MAX_TASKS
         &&& forall|t: int| 0 <= t < MAX_TASKS ==> (#[trigger] self.blocked.contains(t) <==> self.wait[t] != Wait::Nothing)
@@ -395,15 +397,16 @@ pub proof fn no_lost_wakeup(s: State, t: int)
     assert(wait_ok(s, t));
 }
 
-/// While the holder of a mutex is ready, nothing less urgent than its most
-/// urgent waiter runs: priority inversion is bounded by the holder's own work.
+/// While the holder of a mutex is ready, nothing less urgent than any of its
+/// waiters runs, where a waiter counts with what it inherits itself. This says
+/// nothing about how long the holder keeps the mutex.
 pub proof fn no_priority_inversion(s: State, w: int)
     requires
         s.dispatched(),
         0 <= w < s.tasks(),
         holder(s.wait, s.owners, w) matches Some(o) && s.sched.sleep[o] == 0,
     ensures
-        s.base[w] <= s.sched.prio[s.current()],
+        s.base[w] <= s.sched.prio[w] <= s.sched.prio[s.current()],
 {
     let o = holder(s.wait, s.owners, w).unwrap();
     assert(wait_ok(s, w));
@@ -759,6 +762,7 @@ impl Kernel {
     fn finish(&mut self, status: Status)
         requires
             old(self).ok(),
+            old(self).view().wait[old(self).view().current()] == Wait::Nothing,
         ensures
             final(self).ok(),
             final(self).view() == old(self).view().finish(status),
@@ -1056,6 +1060,7 @@ impl Kernel {
             old(self).ok(),
             m < MAX_MUTEXES,
             owner matches Some(o) ==> 0 < o < old(self).view().tasks(),
+            owner matches Some(o) ==> old(self).view().wait[o as int] != Wait::Mutex(m),
             owner is None ==> !old(self).view().has_waiter(Wait::Mutex(m)),
         ensures
             final(self).ok(),

@@ -25,6 +25,7 @@ MUTANTS = {
     "lost-wakeup": ("kernel.rs", "None => if self.semaphores[i] == u32::MAX {", "None => if self.semaphores[i] >= 1 {"),
     "give-and-count": ("kernel.rs", "                self.wake(k);\n                self.finish(Status::Done);", "                self.wake(k);\n                self.semaphores[i] = 1;\n                self.finish(Status::Done);"),
     "relock": ("kernel.rs", "Some(o) => if o == c {\n                self.finish(Status::Refused);", "Some(o) => if o == c {\n                self.finish(Status::Done);"),
+    "self-deadlock": ("kernel.rs", "Some(o) => if o == c {\n                self.finish(Status::Refused);", "Some(o) => if o == c {\n                self.block(Wait::Mutex(m), 0);"),
     "foreign-unlock": ("kernel.rs", "Some(o) => o == c,", "Some(o) => true,"),
     "drop-mutex": ("kernel.rs", "self.set_owner(m, Some(t));", "self.set_owner(m, None);"),
     "no-inheritance": ("kernel.rs", "        self.inherit();\n", ""),

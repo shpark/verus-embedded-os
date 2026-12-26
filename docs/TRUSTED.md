@@ -7,11 +7,19 @@ The proofs assume these are correct:
   preconditions of the `kernel-core` functions it calls. In particular
   `Kernel::dispatched` must hold at each `step`; it does if the kernel is only changed
   through its own methods and no two kernel entries overlap
-- The specification itself: `sched::next` must say what we want
+- The specification itself: `kernel::next` and `State::wf` must say what we want
 - The hardware (QEMU `virt`) and the linker script
 
 `kernel-core` contains no `assume`, `admit` or `external_body`. `scripts/check.sh`
 rejects these with a text search, which is a guard and not a proof.
 
-Not covered: stack overflow, timing, and isolation between tasks (all tasks run
-privileged and can corrupt the kernel).
+Not covered:
+
+- Timing. Nothing is proven about how long a kernel entry takes, or how long a
+  task waits for a mutex.
+- Isolation. All tasks run privileged and can corrupt the kernel.
+- Stack overflow. It is detected at the next kernel entry, by checking the
+  lowest words of the stack, and stops the system. By then memory below the
+  stack is already damaged, and an overflow that skips those words is missed.
+- Deadlock. A task cannot wait for itself, but tasks that lock mutexes in a
+  cycle wait forever.

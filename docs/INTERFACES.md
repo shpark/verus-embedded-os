@@ -27,8 +27,8 @@ target, implement both, add a linker script, and list the target in
 |---|---|---|
 | RV32IMAC | `virt` | works |
 | RV64IMAC | `virt` | works |
-| arm64 | `virt` | next |
-| Armv8-M Mainline | `mps2-an505` | next |
+| arm64 (EL1) | `virt` | works |
+| Armv8-M Mainline (Secure) | `mps2-an505` | works |
 
 `kernel-core` must stay free of `target_arch` and of assumptions about the
 size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
@@ -37,28 +37,25 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
 
 - One core. The kernel runs with interrupts masked, so each kernel entry is one
   atomic transition: `(state, event) -> (state, next task)`.
-- On Armv8-M, SVC, SysTick and PendSV must share one priority to keep this true.
+- On Armv8-M, SVCall and SysTick share one priority to keep this true. PendSV is not used.
 - `MAX_TASKS` static task slots, no heap. Task 0 is the idle task.
 - A larger priority value is more urgent. Level 0 belongs to the idle task alone.
 
-## Scheduler (`kernel_core::sched`)
+## Kernel (`kernel_core::kernel`)
 
-    Kernel::new()                  only the idle task
-    add_task(priority)             before start
-    start() -> TaskId              first task to run
-    step(event) -> TaskId          Event = Tick | Yield | Sleep(ticks)
+    Kernel::new()                    only the idle task
+    init_semaphore(index, units)     before start
+    add_task(priority)               before start
+    start() -> TaskId                first task to run
+    step(event) -> TaskId            task to resume
+    result(id) -> (Status, message)  valid when the task runs again
 
-`step` is proven to refine the transition relation `next`, which says:
-
-- the chosen task is ready, no ready task outranks it, and it is the first of
-  its priority in the FIFO ready queue
-- every event except a sleep moves the running task to the back of the queue,
-  behind any task that woke on the same tick, so tasks of one priority take turns
-- the idle task runs only when every other task sleeps
-- a sleep of `n` ticks ends on exactly the `n`th tick
+`Event` is `Tick`, `Yield`, `Sleep`, `SemTake`, `SemGive`, `Lock`, `Unlock`,
+`Send` or `Receive`. See [DESIGN.md](DESIGN.md) for what each does and what is proven.
 
 ## Workflow
 
 - One branch and git worktree per agent; `main` only receives reviewed work.
-- `scripts/check.sh` must pass before merging.
+- `scripts/check.sh` must pass before merging. After changing `kernel-core`, run
+  `scripts/mutants.py` too, and add a mutant for each new property.
 - An agent that did not write the change reviews it, looking for weak specs and new trusted code.
