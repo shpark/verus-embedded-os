@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.13)
+set(PICO_BOARD pico2)
+include($ENV{PICO_SDK_PATH}/pico_sdk_init.cmake)
+project(probe C CXX ASM)
+pico_sdk_init()
+add_executable(probe probe.c)
+target_link_libraries(probe pico_stdlib hardware_uart hardware_irq)
+pico_enable_stdio_usb(probe 1)
+pico_enable_stdio_uart(probe 0)
+pico_set_binary_type(probe no_flash) # runs from RAM, flash stays as it is
+pico_add_extra_outputs(probe)

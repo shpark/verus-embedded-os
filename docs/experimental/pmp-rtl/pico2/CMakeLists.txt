@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.13)
+set(PICO_BOARD pico2)
+set(PICO_PLATFORM rp2350-riscv)
+include($ENV{PICO_SDK_PATH}/pico_sdk_init.cmake)
+project(edges C CXX ASM)
+pico_sdk_init()
+add_executable(edges edges.c)
+target_link_libraries(edges pico_stdlib)
+pico_enable_stdio_usb(edges 1)
+pico_enable_stdio_uart(edges 0)
+pico_set_binary_type(edges no_flash) # runs from RAM, flash stays as it is
+pico_add_extra_outputs(edges)

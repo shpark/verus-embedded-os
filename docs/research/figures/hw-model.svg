@@ -1,0 +1,49 @@
+<svg width="665" height="163" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-66 -8 665 163" role="img" aria-labelledby="hw-model-t hw-model-d" xmlns="http://www.w3.org/2000/svg">
+<title id="hw-model-t">A device that moves by itself</title>
+<desc id="hw-model-d">Two rows. The driver performs three register accesses: clear, look, take. Before and after each access the device may take any number of steps, such as a byte arriving. The proof must hold for every such run.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="-66" y="-8" width="665" height="163" fill="#fff"/>
+<text class="name" x="-14" y="25" text-anchor="end">Driver</text>
+<text class="name" x="-14" y="125" text-anchor="end">Device</text>
+<rect class="bar" x="90" y="0" width="80" height="40"/>
+<text x="130" y="25" text-anchor="middle">clear</text>
+<path class="wave" fill="none" d="M 130 40 L 130 114"/>
+<path class="dot" d="M130 120 L126.2 111 L133.8 111 Z"/>
+<rect class="bar" x="280" y="0" width="80" height="40"/>
+<text x="320" y="25" text-anchor="middle">look</text>
+<path class="wave" fill="none" d="M 320 46 L 320 114"/>
+<path class="dot" d="M320 120 L316.2 111 L323.8 111 Z"/>
+<path class="dot" d="M320 40 L323.8 49 L316.2 49 Z"/>
+<rect class="bar" x="470" y="0" width="80" height="40"/>
+<text x="510" y="25" text-anchor="middle">take</text>
+<path class="wave" fill="none" d="M 510 46 L 510 114"/>
+<path class="dot" d="M510 120 L506.2 111 L513.8 111 Z"/>
+<path class="dot" d="M510 40 L513.8 49 L506.2 49 Z"/>
+<path class="wave" fill="none" d="M 0 120 L 590 120"/>
+<text x="45" y="142" text-anchor="middle">any steps</text>
+<text x="225" y="142" text-anchor="middle">any steps</text>
+<text x="415" y="142" text-anchor="middle">any steps</text>
+<text x="550" y="142" text-anchor="middle">any steps</text>
+</svg>
