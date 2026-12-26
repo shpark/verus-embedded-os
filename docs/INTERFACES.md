@@ -30,6 +30,7 @@ share a target. A new CPU family also needs a module in `arch/`, and its target 
 |---|---|---|
 | RV32IMAC | QEMU `virt` | works |
 | RV32IMAC | ESP32-C6, on the chip | works from RAM; starting from flash is untested |
+| RV32IMAC and Armv8-M | Raspberry Pi Pico 2, on the chip | works from RAM with the USB console; starting from flash and UART0 are untested |
 | RV64IMAC | QEMU `virt` | works |
 | arm64 (EL1 and EL0) | QEMU `virt` | works |
 | Armv8-M Mainline (Secure) | QEMU `mps2-an505` | works |

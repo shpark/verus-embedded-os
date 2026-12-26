@@ -49,10 +49,23 @@ the guest's console once the output since the previous text matches the pattern.
 ## On a board
 
 `scripts/run-board.py` loads an image into the RAM of a board and leaves its flash alone.
-It can take the place of QEMU, one scenario at a time. It needs a Python that has `esptool`:
+It can take the place of QEMU, one scenario at a time. For the ESP32-C6, it needs a Python that has `esptool`:
 
 ```bash
 cargo build -p firmware --features esp32c6 --target riscv32imac-unknown-none-elf --target-dir target/esp32c6
 BOARD=esp32c6 python scripts/qemu-test.py --runner scripts/run-board.py --jobs 1 \
     --elf-dir target/esp32c6/riscv32imac-unknown-none-elf/debug
 ```
+
+For the Pico 2, it needs `picotool`. Hold BOOTSEL while you plug the board in. After each
+run the board goes back there by itself, unless the kernel hangs. The console is on the
+same USB cable:
+
+```bash
+cargo build -p firmware --features pico2-usb --target thumbv8m.main-none-eabi --target-dir target/pico2-usb
+BOARD=pico2 scripts/qemu-test.py --runner scripts/run-board.py --jobs 1 \
+    --elf-dir target/pico2-usb/thumbv8m.main-none-eabi/debug
+```
+
+The target `riscv32imac-unknown-none-elf` runs on the RISC-V cores of the same chip. Add
+`--scenario isolation-pico2` for the attacks that only this chip has.
