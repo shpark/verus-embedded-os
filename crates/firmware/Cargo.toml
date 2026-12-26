@@ -23,3 +23,4 @@ kernel-core = { path = "../kernel-core" }
 pico2 = []
 # The Pico 2 again, but the image runs from flash instead of RAM.
 pico2-flash = ["pico2"]
+esp32c6 = []

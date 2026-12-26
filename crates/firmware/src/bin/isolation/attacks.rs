@@ -97,7 +97,9 @@ fn unknown_call() {
     }
 }
 
-/// Code that just returns, so that only the memory protection can stop it.
+/// Code that just returns, so that only the memory protection can stop it. Nobody
+/// writes it, so an optimised build would put it among the constants.
+#[link_section = ".data"]
 static mut DATA: [u32; 4] = [if cfg!(target_arch = "aarch64") {
     0xd65f_03c0
 } else if cfg!(target_arch = "arm") {
