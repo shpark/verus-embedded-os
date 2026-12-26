@@ -1,11 +1,11 @@
 # Roadmap
 
-Which hardware of the ESP32-C6 and the Pico 2 to use next, and why. Nothing here is started.
+Which hardware of the ESP32-C6 and the Pico 2 to use next, and why. Only the check of a pin for step 1 is done.
 What to verify next is a separate question, answered in the
 [plan for the hardware-facing layer](research/hardware-interfaces.md#plan).
 
 Marks: **[C6 n]** and **[RP n]** read in section n of the manual, not tried on a chip.
-**[?]** not checked. The manuals are the
+**[M]** measured on our boards. **[?]** not checked. The manuals are the
 [ESP32-C6 TRM](https://www.espressif.com/sites/default/files/documentation/esp32-c6_technical_reference_manual_en.pdf),
 version 1.2, and the [RP2350 datasheet](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf),
 built on 2026-11-19.
@@ -36,7 +36,10 @@ These are measurements, not bounds: still nothing is proven about timing.
 |---|---|---|
 | Interrupt on an edge | per pin [C6 7.16.1] | per pin, latched until cleared [RP 9.5] |
 | Second timer | one in each of two timer groups, with an alarm [C6 14.1, 14.4.2] | four alarms, an interrupt for each [RP 12.8.3] |
-| A pin reads its own output, so no wire is needed | [?] | [?] |
+| A pin senses its own output and interrupts, so no wire is needed | yes [M] | yes, on both kinds of core [M] |
+
+The last line is from `src/bin/pin.rs`: 1000 rises of an open pin gave 1000 interrupts, in three runs
+on the ESP32-C6 and on each kind of core of the Pico 2.
 
 ## 2. DMA
 
