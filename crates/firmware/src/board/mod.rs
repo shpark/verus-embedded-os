@@ -16,7 +16,9 @@
 //!   reporting a fault
 //!
 //! `init` prepares clocks, watchdogs and the console. `putc` returns false, without effect,
-//! while there is no room. All of this is for the kernel: tasks cannot reach devices.
+//! while there is no room. A console that nobody may be reading drops output after a
+//! while instead, so that the kernel never waits forever. All of this is for the kernel:
+//! tasks cannot reach devices.
 
 /// Timer ticks per second.
 pub const TICK_HZ: u64 = 1000;

@@ -23,4 +23,6 @@ kernel-core = { path = "../kernel-core" }
 pico2 = []
 # The Pico 2 again, but the image runs from flash instead of RAM.
 pico2-flash = ["pico2"]
+# The Pico 2 again, with the console on its own USB port instead of UART0.
+pico2-usb = ["pico2"]
 esp32c6 = []

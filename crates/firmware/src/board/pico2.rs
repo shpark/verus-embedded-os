@@ -2,7 +2,14 @@
 //! Hazard3 (RISC-V). UART0 on GPIO0 (out) and GPIO1 (in), 115200 baud. The boot ROM
 //! enters with every peripheral in reset but those that it uses, and leaves core 1
 //! asleep in the ROM, where tasks cannot reach what would wake it.
+//!
+//! With the feature `pico2-usb` the console is a serial port on the USB connector instead.
+#![cfg_attr(feature = "pico2-usb", allow(dead_code))] // UART0
+#[cfg(not(feature = "pico2-usb"))]
 #[path = "pl011.rs"]
+pub mod uart;
+#[cfg(feature = "pico2-usb")]
+#[path = "pico2_usb.rs"]
 pub mod uart;
 pub use uart::putc;
 
@@ -10,11 +17,28 @@ pub use uart::putc;
 #[path = "nvic.rs"]
 mod nvic;
 #[cfg(target_arch = "arm")]
-pub use nvic::{irq, timer};
+pub use nvic::irq;
+#[cfg(target_arch = "arm")]
+pub use nvic::timer as system_timer;
 
 #[cfg(target_arch = "riscv32")]
 #[path = "mtimer.rs"]
-pub mod timer;
+pub mod system_timer;
+
+#[cfg(not(feature = "pico2-usb"))]
+pub use system_timer as timer;
+/// The tick also serves the USB port.
+#[cfg(feature = "pico2-usb")]
+pub mod timer {
+    pub use super::system_timer::*;
+
+    /// # Safety
+    /// Call only from the timer interrupt.
+    pub unsafe fn ack() -> bool {
+        super::uart::tick();
+        super::system_timer::ack()
+    }
+}
 
 const LINES: usize = 52;
 const UART: usize = 0x4007_0000;
@@ -22,7 +46,9 @@ const UART_IRQ: usize = 33;
 const UART_IBRD: usize = UART + 0x24;
 const UART_FBRD: usize = UART + 0x28;
 
-pub const DEVICE: usize = UART;
+pub const DEVICE: usize = if cfg!(feature = "pico2-usb") { USB } else { UART };
+/// The memory of the USB controller, followed by its registers.
+const USB: usize = 0x5010_0000;
 
 /// Most registers have an alias that sets the bits written to it, and one that clears them.
 const SET: usize = 0x2000;
@@ -148,23 +174,33 @@ pub fn init() {
     // SAFETY: fixed registers, used in the order of the datasheet. Nothing else runs yet.
     unsafe {
         write(WATCHDOG_CTRL + CLEAR, WATCHDOG_ENABLE);
+        #[cfg(feature = "pico2-usb")]
+        uart::early();
         start_clocks();
         // The boot ROM is the only code outside of the image, and runs in Non-secure
         // state too, where the MPU regions of tasks do not count.
         write(ACCESSCTRL_ROM, ACCESSCTRL_PASSWORD | NOT_FOR_NON_SECURE);
 
-        end_reset(RESET_IO_BANK0 | RESET_PADS_BANK0 | RESET_UART0);
-        // 12 MHz / (16 * 115200) = 6 + 33/64
-        write(UART_IBRD, 6);
-        write(UART_FBRD, 33);
-        uart::enable();
-        write(GPIO0_CTRL, FUNCTION_UART);
-        write(GPIO1_CTRL, FUNCTION_UART);
-        // Pulled up, an open input is an idle line.
-        write(PAD_GPIO1, PAD_ISOLATED | PAD_INPUT | PAD_PULL_UP | PAD_SCHMITT);
-        write(PAD_GPIO0 + CLEAR, PAD_ISOLATED);
-        write(PAD_GPIO1 + CLEAR, PAD_ISOLATED);
+        #[cfg(feature = "pico2-usb")]
+        uart::start();
+        #[cfg(not(feature = "pico2-usb"))]
+        start_uart();
     }
+}
+
+#[cfg(not(feature = "pico2-usb"))]
+unsafe fn start_uart() {
+    end_reset(RESET_IO_BANK0 | RESET_PADS_BANK0 | RESET_UART0);
+    // 12 MHz / (16 * 115200) = 6 + 33/64
+    write(UART_IBRD, 6);
+    write(UART_FBRD, 33);
+    uart::enable();
+    write(GPIO0_CTRL, FUNCTION_UART);
+    write(GPIO1_CTRL, FUNCTION_UART);
+    // Pulled up, an open input is an idle line.
+    write(PAD_GPIO1, PAD_ISOLATED | PAD_INPUT | PAD_PULL_UP | PAD_SCHMITT);
+    write(PAD_GPIO0 + CLEAR, PAD_ISOLATED);
+    write(PAD_GPIO1 + CLEAR, PAD_ISOLATED);
 }
 
 /// Report the exit code and restart in the boot ROM's USB mode (BOOTSEL), where

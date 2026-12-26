@@ -26,6 +26,9 @@ The proofs assume these are correct:
   - arm64 `virt`: entry at EL1 with the MMU off, UART usable without setup for output,
     and caches that need no invalidation before they are turned on
   - `mps2-an505`: Secure state, 20 MHz system clock
+  - `pico2-usb`, tried only against models of the USB controller so far: the controller can
+    access no memory but its own, and `rp2350_usb.rs` runs only in kernel entries,
+    which do not interrupt each other
 - That nothing gets around the protection of the CPU: no task controls a device that
   can access memory by itself, and the linker script gives no byte two addresses
 
