@@ -5,7 +5,10 @@
 #![no_main]
 
 use core::arch::asm;
+use firmware::sync::Semaphore;
 use firmware::{println, tasks};
+
+static GO: Semaphore = Semaphore::new(0);
 
 firmware::app!(tasks: [(1, observer), (3, faulty), (2, faulty)]);
 
@@ -14,7 +17,7 @@ extern "C" fn faulty() -> ! {
         static __kernel_start: u8;
     }
     let kernel = &raw const __kernel_start;
-    tasks::sleep(20);
+    GO.take().unwrap();
     // The stack is 4 KiB, and this is in its last page.
     let here = 0u8;
     let nearly_full = (&raw const here as usize & !0xfff) + 16;
@@ -31,8 +34,10 @@ extern "C" fn faulty() -> ! {
 
 extern "C" fn observer() -> ! {
     println!("two-faults: start");
-    for _ in 0..60 {
-        tasks::sleep(1);
+    // Each time, a more urgent task runs at once and faults. This task is next, so a fault
+    // left over would stop it.
+    for _ in 0..2 {
+        GO.give().unwrap();
     }
     println!("two-faults: others go on");
     tasks::shutdown(0)
