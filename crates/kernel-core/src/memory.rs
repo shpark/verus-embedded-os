@@ -4,6 +4,8 @@
 use crate::context::*;
 use crate::types::MAX_TASKS;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::{div_mod::lemma_fundamental_div_mod, power2::*};
 
 verus! {
 
@@ -27,17 +29,25 @@ impl Range {
         self.start <= a < self.end
     }
 
-    pub open spec fn aligned(self, unit: int) -> bool {
-        self.start % (unit as usize) == 0 && self.end % (unit as usize) == 0
+    pub open spec fn size(self) -> int {
+        self.end - self.start
+    }
+
+    /// What every memory protection unit can express as one region: a power of two
+    /// of at least `unit` bytes, at a multiple of its size.
+    pub open spec fn natural(self, unit: int) -> bool {
+        self.start < self.end && natural(self.start as int, self.size(), unit)
     }
 
     fn ok(self, unit: usize) -> (r: bool)
         requires
             unit > 0,
         ensures
-            r <==> self.start <= self.end && self.aligned(unit as int),
+            r ==> self.natural(unit as int),
     {
-        self.start <= self.end && self.start % unit == 0 && self.end % unit == 0
+        reveal(natural);
+        self.start < self.end && self.end - self.start >= unit && check_pow2(self.end - self.start) && self.start % (self.end
+            - self.start) == 0
     }
 
     fn apart(self, other: Range) -> (r: bool)
@@ -48,6 +58,121 @@ impl Range {
             r ==> forall|a: int| !(self.has(a) && #[trigger] other.has(a)),
     {
         self.end <= other.start || other.end <= self.start
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn natural(start: int, size: int, unit: int) -> bool {
+    size >= unit && is_pow2(size) && start % size == 0
+}
+
+pub open spec fn is_pow2(x: int) -> bool {
+    exists|n: nat| x == pow2(n)
+}
+
+fn check_pow2(x: usize) -> (r: bool)
+    ensures
+        r ==> is_pow2(x as int),
+    decreases x,
+{
+    if x == 1 {
+        proof {
+            lemma2_to64();
+            assert(x == pow2(0));
+        }
+        true
+    } else if x > 0 && x % 2 == 0 && check_pow2(x / 2) {
+        proof {
+            let n = choose|n: nat| (x / 2) as int == pow2(n);
+            lemma_pow2_unfold(n + 1);
+            assert(x == pow2(n + 1));
+        }
+        true
+    } else {
+        false
+    }
+}
+
+/// How many ones `y` ends in, in binary.
+pub open spec fn ones(y: nat) -> nat
+    decreases y,
+{
+    if y % 2 == 1 {
+        1 + ones(y / 2)
+    } else {
+        0
+    }
+}
+
+/// The addresses that a `pmpaddr` register with value `y` matches in NAPOT mode
+/// (RISC-V privileged architecture, 3.7.1): `n` trailing ones mean 2^(n+3) bytes, and
+/// the bits above them and one zero are the address, without its last two bits.
+pub open spec fn napot_has(y: nat, a: int) -> bool {
+    let start = 4 * (y - (pow2(ones(y)) - 1));
+    start <= a < start + 8 * pow2(ones(y))
+}
+
+/// The value of `pmpaddr` for a region.
+pub fn napot(range: Range) -> (y: usize)
+    requires
+        range.natural(8),
+    ensures
+        forall|a: int| #[trigger] napot_has(y as nat, a) <==> range.has(a),
+{
+    let size = range.end - range.start;
+    proof {
+        reveal(natural);
+        let n = choose|n: nat| size as int == pow2(n);
+        lemma2_to64();
+        if n < 3 {
+            lemma_pow2_strictly_increases(n, 3);
+        }
+        lemma_pow2_adds((n - 3) as nat, 3);
+        let k = range.start as int / size as int;
+        assert(range.start == size * k) by {
+            lemma_fundamental_div_mod(range.start as int, size as int);
+        }
+        assert(k >= 0) by (nonlinear_arith)
+            requires
+                range.start == size * k,
+                range.start >= 0,
+                size > 0,
+        ;
+        let p = pow2((n - 3) as nat) as int;
+        assert(size * k == 8 * (p * k)) by (nonlinear_arith)
+            requires
+                size == p * 8,
+        ;
+        lemma_ones((n - 3) as nat, k as nat);
+        assert(2 * k * p == 2 * (p * k)) by (nonlinear_arith);
+    }
+    range.start / 4 + (size / 8 - 1)
+}
+
+proof fn lemma_ones(n: nat, k: nat)
+    ensures
+        2 * k * pow2(n) + pow2(n) - 1 >= 0,
+        ones((2 * k * pow2(n) + pow2(n) - 1) as nat) == n,
+    decreases n,
+{
+    lemma_pow2_pos(n);
+    let y = 2 * k * pow2(n) + pow2(n) - 1;
+    assert(2 * k * pow2(n) >= 0) by (nonlinear_arith);
+    if n == 0 {
+        lemma2_to64();
+        assert(y == 2 * k);
+    } else {
+        let m = (n - 1) as nat;
+        lemma_pow2_unfold(n);
+        lemma_pow2_pos(m);
+        lemma_ones(m, k);
+        assert(2 * k * pow2(n) == 2 * (2 * k * pow2(m))) by (nonlinear_arith)
+            requires
+                pow2(n) == 2 * pow2(m),
+        ;
+        let h = 2 * k * pow2(m) + pow2(m) - 1;
+        assert(y == 2 * h + 1);
+        assert(y as nat / 2 == h);
     }
 }
 
@@ -76,12 +201,8 @@ impl Layout {
     pub open spec fn wf(self) -> bool {
         let unit = self.unit as int;
         &&& unit > 0
-        &&& self.text.start <= self.text.end && self.text.aligned(unit)
-        &&& self.rodata.start <= self.rodata.end && self.rodata.aligned(unit)
-        &&& self.data.start <= self.data.end && self.data.aligned(unit)
-        &&& self.stacks.start <= self.stacks.end && self.stacks.aligned(unit)
-        &&& self.stack_size % (unit as usize) == 0
-        &&& self.stack_size > 0
+        &&& self.text.natural(unit) && self.rodata.natural(unit) && self.data.natural(unit)
+        &&& self.stack_size > 0 && natural(self.stacks.start as int, self.stack_size as int, unit)
         &&& self.stacks.start + MAX_TASKS * self.stack_size == self.stacks.end
         &&& self.kernel.start <= self.contexts.start < self.contexts.end <= self.kernel.end
         &&& self.contexts.start % 16 == 0 && self.context_size % 16 == 0
@@ -114,8 +235,9 @@ impl Layout {
         ensures
             r ==> self.wf(),
     {
+        reveal(natural);
         let unit = self.unit;
-        if unit == 0 || self.stack_size == 0 || self.stack_size % unit != 0 {
+        if unit == 0 || self.stack_size < unit || !check_pow2(self.stack_size) || self.stacks.start % self.stack_size != 0 {
             return false;
         }
         let fits = self.stacks.start <= self.stacks.end && self.stack_size <= usize::MAX / MAX_TASKS && self.stacks.end
@@ -124,7 +246,7 @@ impl Layout {
             <= self.kernel.end && self.contexts.start % 16 == 0 && self.context_size % 16 == 0 && self.context_size > 0
             && self.context_size <= usize::MAX / MAX_TASKS && self.contexts.end - self.contexts.start == MAX_TASKS
             * self.context_size;
-        saved && fits && self.text.ok(unit) && self.rodata.ok(unit) && self.data.ok(unit) && self.stacks.ok(unit)
+        saved && fits && self.text.ok(unit) && self.rodata.ok(unit) && self.data.ok(unit)
             && self.kernel.apart(self.text) && self.kernel.apart(self.rodata) && self.kernel.apart(self.data)
             && self.kernel.apart(self.stacks) && self.stacks.apart(self.text) && self.stacks.apart(self.rodata)
             && self.stacks.apart(self.data) && self.data.apart(self.text) && self.data.apart(self.rodata)
@@ -142,12 +264,16 @@ impl Layout {
             task < MAX_TASKS,
         ensures
             r == self.stack_spec(task as int),
+            r.natural(self.unit as int),
             r.start + self.stack_size == r.end,
             self.stacks.start <= r.start,
             r.end <= self.stacks.end,
     {
         proof {
             lemma_stack(self, task as int);
+            reveal(natural);
+            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(task as int, self.stacks.start as int, self.stack_size as int);
+            assert(self.stack_size * task == task * self.stack_size) by (nonlinear_arith);
         }
         let start = self.stacks.start + task * self.stack_size;
         Range { start, end: start + self.stack_size }
@@ -160,6 +286,7 @@ impl Layout {
             task < MAX_TASKS,
         ensures
             r@ == self.regions_spec(task as int),
+            forall|i: int| 0 <= i < 4 ==> (#[trigger] r@[i]).0.natural(self.unit as int),
     {
         let r = [
             (self.text, Access::Code),

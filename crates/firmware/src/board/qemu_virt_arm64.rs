@@ -7,6 +7,8 @@ const UART_DR: *mut u32 = 0x0900_0000 as *mut u32;
 const UART_FR: *const u32 = 0x0900_0018 as *const u32;
 const FR_TXFF: u32 = 1 << 5;
 
+pub const DEVICE: usize = 0x0900_0000; // UART
+
 /// QEMU needs no UART setup.
 pub fn init() {}
 

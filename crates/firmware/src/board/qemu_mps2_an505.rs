@@ -10,6 +10,8 @@ const UART_BAUDDIV: *mut u32 = 0x5020_0010 as *mut u32;
 const STATE_TX_FULL: u32 = 1;
 const CTRL_TX_ENABLE: u32 = 1;
 
+pub const DEVICE: usize = 0xE000_E010; // SysTick
+
 pub fn init() {
     // SAFETY: fixed, always-mapped UART registers.
     unsafe {
@@ -61,7 +63,8 @@ pub mod uart {
 pub mod irq {
     //! NVIC. The hardware claims and completes interrupts by itself.
     const ISER: *mut u32 = 0xE000_E100 as *mut u32;
-    const IPR: *mut u8 = 0xE000_E400 as *mut u8;
+    /// Four lines each. Some chips accept only accesses to whole words.
+    const IPR: *mut u32 = 0xE000_E400 as *mut u32;
 
     /// Enable at the lowest priority, which is that of the kernel, so that no
     /// kernel entry preempts another.
@@ -70,7 +73,8 @@ pub mod irq {
     /// Call only before the first task runs, with interrupts off.
     pub unsafe fn enable(line: usize) {
         assert!(line < 128, "no interrupt line {line}");
-        IPR.add(line).write_volatile(0xff);
+        let priorities = IPR.add(line / 4);
+        priorities.write_volatile(priorities.read_volatile() | 0xff << (line % 4 * 8));
         ISER.add(line / 32).write_volatile(1 << (line % 32));
     }
 }

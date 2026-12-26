@@ -83,6 +83,9 @@ const SHPR3: *mut u32 = 0xE000_ED20 as *mut u32;
 /// faults. Those keep priority 0, which they have after reset.
 const KERNEL_PRIORITY: u32 = 0xff;
 
+const CPACR: *mut u32 = 0xE000_ED88 as *mut u32;
+const NSACR: *mut u32 = 0xE000_ED8C as *mut u32;
+
 const SHCSR: *mut u32 = 0xE000_ED24 as *mut u32;
 /// MemManage, BusFault, UsageFault and SecureFault.
 const SHCSR_FAULTS_ENABLE: u32 = 0b1111 << 16;
@@ -105,6 +108,7 @@ pub unsafe fn init_context(context: *mut Context, stack: Range, entry: extern "C
 
 pub const PROTECTION_UNIT: usize = 32;
 
+const MPU_TYPE: *const u32 = 0xE000_ED90 as *const u32;
 const MPU_CTRL: *mut u32 = 0xE000_ED94 as *mut u32;
 /// On, and privileged code may use the whole default memory map besides.
 const MPU_CTRL_ENABLE_PRIVDEFENA: u32 = 0b101;
@@ -112,6 +116,7 @@ const MPU_RNR: *mut usize = 0xE000_ED98 as *mut usize;
 const MPU_RBAR: *mut usize = 0xE000_ED9C as *mut usize;
 const MPU_RLAR: *mut usize = 0xE000_EDA0 as *mut usize;
 const MPU_MAIR0: *mut u32 = 0xE000_EDC0 as *mut u32;
+const MPU_CTRL_NS: *mut u32 = 0xE002_ED94 as *mut u32;
 /// Attribute 0: normal memory, not cacheable.
 const MAIR_NORMAL: u32 = 0x44;
 
@@ -148,6 +153,17 @@ pub unsafe fn grant_stack(stack: Range) {
 /// # Safety
 /// Call once, with interrupts masked, and with a context from `init_context`.
 pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
+    // Whatever ran before may have left coprocessors on, or regions.
+    CPACR.write_volatile(0);
+    NSACR.write_volatile(0);
+    for number in regions.len()..(MPU_TYPE.read_volatile() >> 8 & 0xff) as usize {
+        MPU_RNR.write_volatile(number);
+        MPU_RLAR.write_volatile(0);
+    }
+    // Tasks may get to Non-secure state, for example in the boot ROM of a chip.
+    // There they are unprivileged too, and may access nothing.
+    MPU_CTRL_NS.write_volatile(1);
+    asm!("msr control_ns, {}", in(reg) CONTROL_UNPRIVILEGED);
     MPU_MAIR0.write_volatile(MAIR_NORMAL);
     for (number, &(range, access)) in regions.iter().enumerate() {
         set_region(number, range, access);

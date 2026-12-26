@@ -4,6 +4,7 @@
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use firmware::board::DEVICE;
 use firmware::sync::{Mutex, Semaphore};
 use firmware::{println, tasks};
 
@@ -27,13 +28,6 @@ static ALIVE: AtomicUsize = AtomicUsize::new(0);
 static CHECKED: Semaphore = Semaphore::new(0);
 // SAFETY: the only mutex with this index.
 static HELD: Mutex<()> = unsafe { Mutex::new(0, ()) };
-
-#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
-const DEVICE: usize = 0x1000_0000;
-#[cfg(target_arch = "aarch64")]
-const DEVICE: usize = 0x0900_0000;
-#[cfg(target_arch = "arm")]
-const DEVICE: usize = 0xE000_E010; // SysTick
 
 fn read(address: usize) {
     // SAFETY: none. The memory protection must stop this.

@@ -272,6 +272,23 @@ pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
     context(next.index)
 }
 
+/// Handle an interrupt that the board has claimed: the tick or a device's.
+///
+/// # Safety
+/// As for `kernel_entry`.
+#[cfg(not(target_arch = "arm"))]
+pub unsafe fn serve(line: usize) -> *mut Context {
+    let next = if line != board::timer::IRQ {
+        kernel_entry(Entered::Interrupt(line))
+    } else if board::timer::ack() {
+        kernel_entry(Entered::Tick)
+    } else {
+        interrupted()
+    };
+    irq::complete(line);
+    next
+}
+
 /// Report the fault of a task, which is then stopped.
 fn report(task: usize, layout: Layout, fault: Fault) {
     let Fault { what, pc, address } = fault;

@@ -6,7 +6,7 @@ global_asm!(
     .section .text.init, "ax", @progbits
     .globl _start
 _start:
-    csrw mie, zero
+    csrci mstatus, 8
     csrr t0, mhartid
     bnez t0, 3f
     .option push
@@ -22,17 +22,25 @@ _start:
     sw zero, 0(t0)
     addi t0, t0, 4
     j 1b
-2:  call kmain
+2:  la t0, __data_start         # copy .data, unless it is in place
+    la t1, __data_end
+    la t2, __data_load
+    beq t0, t2, 5f
+4:  bgeu t0, t1, 5f
+    lw t3, 0(t2)
+    sw t3, 0(t0)
+    addi t0, t0, 4
+    addi t2, t2, 4
+    j 4b
+5:  call kmain
 3:  wfi
     j 3b
 
-    # Used until arch::start installs trap_entry: report failure to QEMU.
-    .balign 4
+    # Used until arch::start installs trap_vector.
+    .balign 256
     .globl early_trap
 early_trap:
-    li t0, 0x100000
-    li t1, 0x23333
-    sw t1, 0(t0)
-4:  j 4b
+    la sp, __stack_top
+    call board_abort
 "#
 );

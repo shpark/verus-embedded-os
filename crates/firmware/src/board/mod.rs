@@ -7,14 +7,22 @@
 //!   interrupts, `irq` also has `claim` and `complete`, for the architecture layer.
 //! - `uart::{RX_IRQ, listen, read}`: receive from the console by interrupt.
 //!
-//! `init` prepares the console for output. `putc` returns false, without effect,
+//! - `timer::IRQ`: where the tick is claimed like a device interrupt, its line
+//! - `pmp::{READ_WRITE_EXECUTE, DENY_REST}` for RISC-V: the permission bits of an
+//!   entry, and whether the chip has fixed entries that ours must override
+//! - `FAULT_ADDRESS` for RISC-V: whether `mtval` holds the address of a fault
+//! - `DEVICE`: a device register, which the tests check that tasks cannot reach
+//! - the symbol `board_abort` for RISC-V and arm64: end after a fault while
+//!   reporting a fault
+//!
+//! `init` prepares clocks, watchdogs and the console. `putc` returns false, without effect,
 //! while there is no room. All of this is for the kernel: tasks cannot reach devices.
 
 /// Timer ticks per second.
 pub const TICK_HZ: u64 = 1000;
 
-#[cfg_attr(any(target_arch = "riscv32", target_arch = "riscv64"), path = "qemu_virt_riscv.rs")]
-#[cfg_attr(target_arch = "aarch64", path = "qemu_virt_arm64.rs")]
-#[cfg_attr(target_arch = "arm", path = "qemu_mps2_an505.rs")]
+#[cfg_attr(board = "qemu_virt_riscv", path = "qemu_virt_riscv.rs")]
+#[cfg_attr(board = "qemu_virt_arm64", path = "qemu_virt_arm64.rs")]
+#[cfg_attr(board = "qemu_mps2_an505", path = "qemu_mps2_an505.rs")]
 mod machine;
 pub use machine::*;

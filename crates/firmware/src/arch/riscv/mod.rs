@@ -5,11 +5,11 @@
 //! kernel runs, so a fault in the kernel is recognised. Hardware keeps
 //! interrupts masked until `mret`, so a kernel entry is never preempted. PMP
 //! limits what tasks can access; it does not apply to M-mode.
-use crate::board::{irq, timer};
-use crate::tasks::{interrupted, kernel_entry, Entered, Fault};
+use crate::board::{irq, pmp, timer, FAULT_ADDRESS};
+use crate::tasks::{interrupted, kernel_entry, serve, Entered, Fault};
 use core::arch::asm;
 use kernel_core::context::{PC, SAVE_AREA, STATUS};
-use kernel_core::memory::{Access, Range};
+use kernel_core::memory::{napot, Access, Range};
 
 mod boot;
 mod encode;
@@ -31,8 +31,14 @@ const A7: usize = 17;
 trap_asm!(
     r#"
     .section .text.trap, "ax", @progbits
-    .balign 4
-    .globl trap_entry
+    .balign 256                 # some chips have only vectored mode
+trap_vector:                    # exceptions enter at the first, interrupt n at the nth
+    .option push
+    .option norvc
+    .rept 32
+    j trap_entry
+    .endr
+    .option pop
 trap_entry:
     csrrw t6, mscratch, t6
     beqz t6, 1f                 # trapped in the kernel itself
@@ -49,7 +55,9 @@ trap_entry:
     call handle_trap
     .globl resume
 resume:                         # a0 = save area of the task to run
+    .if {atomics}
     sc.w zero, zero, (a0)       # another task's lr must not pair with this task's sc
+    .endif
     mv t6, a0
     # RESTORE, with the save area in t6
 "#,
@@ -65,22 +73,21 @@ resume:                         # a0 = save area of the task to run
     la t0, early_trap           # a second fault just exits
     csrw mtvec, t0
     call kernel_fault
-"#
+"#,
+    atomics = const cfg!(target_feature = "a") as usize,
 );
 
 extern "C" {
-    fn trap_entry();
+    fn trap_vector();
     fn resume(context: *mut Context) -> !;
 }
 
 const MSTATUS_MPP_M: usize = 0b11 << 11;
 const MSTATUS_MPIE: usize = 1 << 7;
-const MIE_MTIE: usize = 1 << 7;
-const MIE_MEIE: usize = 1 << 11;
+/// `wfi` is illegal in U-mode.
+const MSTATUS_TW: usize = 1 << 21;
 
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
-const CAUSE_TIMER: usize = INTERRUPT | 7;
-const CAUSE_EXTERNAL: usize = INTERRUPT | 11;
 const CAUSE_ECALL_U: usize = 8;
 
 /// # Safety
@@ -94,52 +101,57 @@ pub unsafe fn init_context(context: *mut Context, stack: Range, entry: extern "C
     words[SP] = stack.end;
     words[GP] = &raw const GLOBAL_POINTER as usize;
     words[PC] = entry as usize;
-    words[STATUS] = MSTATUS_MPIE | if privileged { MSTATUS_MPP_M } else { 0 };
+    words[STATUS] = MSTATUS_MPIE | MSTATUS_TW | if privileged { MSTATUS_MPP_M } else { 0 };
     context.write(Context(words));
 }
 
-/// PMP matches addresses shifted right by 2.
-pub const PROTECTION_UNIT: usize = 4;
+/// The smallest region of the most coarse PMP that we know.
+pub const PROTECTION_UNIT: usize = 32;
 
-const PMP_READ: usize = 1;
-const PMP_WRITE: usize = 2;
-const PMP_EXECUTE: usize = 4;
-/// Matches from the address in the entry before up to the one in this entry.
-const PMP_TOP_OF_RANGE: usize = 1 << 3;
+const PMP_POWER_OF_TWO: u8 = 0b11 << 3;
+/// `pmpaddr` for all of the address space.
+const EVERYTHING: usize = if usize::BITS == 32 { usize::MAX >> 3 } else { usize::MAX >> 10 };
 
-/// Each region takes two entries: one that is off, for its start, and one for
-/// its end. The stack comes first. What no entry matches is denied to U-mode.
+/// One entry for each region, the stack first. The lowest entry that matches
+/// decides. What none matches is denied to U-mode, but a chip may have fixed
+/// entries behind ours, so the last one denies the rest where the board asks for it.
 unsafe fn protect(regions: &[(Range, Access); 4]) {
     let [(text, a), (rodata, b), (data, c), (stack, d)] = *regions;
-    let mut config = [0u8; 8];
-    for (i, access) in [d, a, b, c].into_iter().enumerate() {
-        let allowed = match access {
-            Access::Code => PMP_READ | PMP_EXECUTE,
-            Access::Read => PMP_READ,
-            Access::ReadWrite => PMP_READ | PMP_WRITE,
-        };
-        config[2 * i + 1] = (PMP_TOP_OF_RANGE | allowed) as u8;
-    }
-    grant_stack(stack);
-    asm!("csrw pmpaddr2, {}", "csrw pmpaddr3, {}", in(reg) text.start >> 2, in(reg) text.end >> 2);
-    asm!("csrw pmpaddr4, {}", "csrw pmpaddr5, {}", in(reg) rodata.start >> 2, in(reg) rodata.end >> 2);
-    asm!("csrw pmpaddr6, {}", "csrw pmpaddr7, {}", in(reg) data.start >> 2, in(reg) data.end >> 2);
+    let [read, write, execute] = pmp::READ_WRITE_EXECUTE;
+    let config = |access| {
+        PMP_POWER_OF_TWO
+            | match access {
+                Access::Code => read | execute,
+                Access::Read => read,
+                Access::ReadWrite => read | write,
+            }
+    };
+    let rest = if pmp::DENY_REST { PMP_POWER_OF_TWO } else { 0 };
+    let entries = u64::from_le_bytes([config(d), config(a), config(b), config(c), rest, 0, 0, 0]);
+    let addresses = [napot(stack), napot(text), napot(rodata), napot(data), EVERYTHING];
+    let mut found = [0usize; 5];
+    let (low, high): (usize, usize);
+    asm!("csrw pmpaddr0, {}", "csrw pmpaddr1, {}", "csrw pmpaddr2, {}", "csrw pmpaddr3, {}", "csrw pmpaddr4, {}",
+        in(reg) addresses[0], in(reg) addresses[1], in(reg) addresses[2], in(reg) addresses[3], in(reg) addresses[4]);
     #[cfg(target_pointer_width = "64")]
-    asm!("csrw pmpcfg0, {}", in(reg) u64::from_le_bytes(config));
+    asm!("csrw pmpcfg0, {0}", "csrw pmpcfg2, zero", "csrr {0}, pmpcfg0", "li {1}, 0",
+        inout(reg) entries as usize => low, out(reg) high);
     #[cfg(target_pointer_width = "32")]
-    {
-        let [a, b, c, d, e, f, g, h] = config;
-        asm!("csrw pmpcfg0, {}", "csrw pmpcfg1, {}",
-            in(reg) u32::from_le_bytes([a, b, c, d]), in(reg) u32::from_le_bytes([e, f, g, h]));
-    }
-    asm!("sfence.vma");
+    asm!("csrw pmpcfg0, {0}", "csrw pmpcfg1, {1}", "csrw pmpcfg2, zero", "csrw pmpcfg3, zero", "csrr {0}, pmpcfg0", "csrr {1}, pmpcfg1",
+        inout(reg) entries as usize => low, inout(reg) (entries >> 32) as usize => high);
+    asm!("csrr {}, pmpaddr0", "csrr {}, pmpaddr1", "csrr {}, pmpaddr2", "csrr {}, pmpaddr3", "csrr {}, pmpaddr4",
+        out(reg) found[0], out(reg) found[1], out(reg) found[2], out(reg) found[3], out(reg) found[4]);
+    // Entries may be locked, or the chip may lack what we use. Some chips clear
+    // the bits below their smallest region, which say nothing.
+    let same = found.iter().zip(&addresses).all(|(found, address)| found | 3 == address | 3);
+    let config_found = low as u64 | (high as u64) << 32;
+    assert!(same && config_found == entries, "PMP: {found:x?} {config_found:#x}");
 }
 
 /// # Safety
 /// Call only from the kernel, before it resumes the task with this stack.
 pub unsafe fn grant_stack(stack: Range) {
-    // The fence is for cores that cache PMP decisions with address translations.
-    asm!("csrw pmpaddr0, {}", "csrw pmpaddr1, {}", "sfence.vma", in(reg) stack.start >> 2, in(reg) stack.end >> 2);
+    asm!("csrw pmpaddr0, {}", in(reg) napot(stack));
 }
 
 /// # Safety
@@ -150,9 +162,7 @@ pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
     asm!(
         "csrw mscratch, zero",
         "csrw mtvec, {vec}",
-        "csrw mie, {mie}",
-        vec = in(reg) trap_entry as *const () as usize,
-        mie = in(reg) MIE_MTIE | MIE_MEIE,
+        vec = in(reg) trap_vector as *const () as usize | 1,
     );
     resume(first)
 }
@@ -177,29 +187,22 @@ extern "C" fn kernel_fault() -> ! {
 unsafe extern "C" fn handle_trap() -> *mut Context {
     let (cause, pc, value) = trap_registers();
     let fault = |what, address| Entered::Fault(Fault { what, pc, address });
+    if cause & INTERRUPT != 0 {
+        let Some(line) = irq::claim(cause & !INTERRUPT) else { return interrupted() };
+        return serve(line);
+    }
+    let address = FAULT_ADDRESS.then_some(value);
     kernel_entry(match cause {
-        CAUSE_TIMER => {
-            if !timer::ack() {
-                return interrupted();
-            }
-            Entered::Tick
-        }
-        CAUSE_EXTERNAL => {
-            let Some(line) = irq::claim() else { return interrupted() };
-            let next = kernel_entry(Entered::Interrupt(line));
-            irq::complete(line);
-            return next;
-        }
         CAUSE_ECALL_U => {
             let words = &mut (*interrupted()).0;
             words[PC] += 4; // resume after the ecall
             Entered::Syscall { number: words[A7], args: [words[A0], words[A0 + 1], words[A0 + 2]] }
         }
-        0 | 1 => fault("cannot execute", Some(value)),
+        0 | 1 => fault("cannot execute", address),
         2 => fault("illegal instruction", None),
         3 => fault("breakpoint", None),
-        4 | 5 => fault("cannot read", Some(value)),
-        6 | 7 => fault("cannot write", Some(value)),
+        4 | 5 => fault("cannot read", address),
+        6 | 7 => fault("cannot write", address),
         _ => panic!("trap: mcause={cause:#x} mepc={pc:#x} mtval={value:#x}"),
     })
 }

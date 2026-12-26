@@ -28,6 +28,20 @@ pub fn exit(code: u16) -> ! {
     }
 }
 
+/// After a fault while reporting a fault.
+#[no_mangle]
+extern "C" fn board_abort() -> ! {
+    exit(2)
+}
+
+pub const DEVICE: usize = 0x1000_0000; // UART
+pub const FAULT_ADDRESS: bool = true;
+
+pub mod pmp {
+    pub const READ_WRITE_EXECUTE: [u8; 3] = [1, 2, 4];
+    pub const DENY_REST: bool = true;
+}
+
 /// Receiving on the console UART, by interrupt.
 pub mod uart {
     const RBR: *const u8 = 0x1000_0000 as *const u8;
@@ -64,13 +78,17 @@ pub mod irq {
         let enable = ENABLE.add(line / 32);
         enable.write_volatile(enable.read_volatile() | 1 << (line % 32));
         THRESHOLD.write_volatile(0);
+        core::arch::asm!("csrs mie, {}", in(reg) 1 << 11);
     }
 
     /// The pending interrupt to handle, if there is one. Then call `complete`.
     ///
     /// # Safety
     /// Call only from the interrupt handler.
-    pub unsafe fn claim() -> Option<usize> {
+    pub unsafe fn claim(cause: usize) -> Option<usize> {
+        if cause == 7 {
+            return Some(super::timer::IRQ);
+        }
         match CLAIM.read_volatile() {
             0 => None,
             line => Some(line as usize),
@@ -80,7 +98,9 @@ pub mod irq {
     /// # Safety
     /// `line` must come from `claim`, and its device must have been served.
     pub unsafe fn complete(line: usize) {
-        CLAIM.write_volatile(line as u32);
+        if line != super::timer::IRQ {
+            CLAIM.write_volatile(line as u32);
+        }
     }
 }
 
@@ -88,6 +108,8 @@ pub mod timer {
     //! CLINT machine timer. Accessed as 32-bit halves, which work on RV32 and RV64.
     const MTIMECMP: *mut u32 = 0x0200_4000 as *mut u32;
     const MTIME: *const u32 = 0x0200_BFF8 as *const u32;
+    /// Not a line of the PLIC.
+    pub const IRQ: usize = 0;
     const CLOCK_HZ: u64 = 10_000_000;
     const CYCLES_PER_TICK: u64 = CLOCK_HZ / crate::board::TICK_HZ;
 
@@ -112,6 +134,7 @@ pub mod timer {
     /// Call once, with interrupts off.
     pub unsafe fn start() {
         set_deadline(now() + CYCLES_PER_TICK);
+        core::arch::asm!("csrs mie, {}", in(reg) 1 << 7);
     }
 
     /// Step from the previous deadline, not from now, so ticks do not drift.

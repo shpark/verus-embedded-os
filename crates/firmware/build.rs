@@ -1,11 +1,28 @@
+//! Selects the board: the feature of the same name, or else the QEMU machine for the target.
+
+/// Boards on which hardware the kernel runs, and the architectures they have.
+const BOARDS: &[(&str, &[&str])] = &[];
+
 fn main() {
-    let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    let script = match std::env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
-        "riscv32" | "riscv64" => "qemu_virt_riscv.ld",
-        "aarch64" => "qemu_virt_arm64.ld",
-        "arm" => "qemu_mps2_an505.ld",
-        arch => panic!("no board support for target architecture {arch}"),
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    let arch = var("CARGO_CFG_TARGET_ARCH");
+    let chosen: Vec<_> =
+        BOARDS.iter().filter(|(name, _)| !var(&format!("CARGO_FEATURE_{}", name.to_uppercase())).is_empty()).collect();
+    let board = match (chosen.as_slice(), arch.as_str()) {
+        ([(name, archs)], _) => {
+            assert!(archs.contains(&arch.as_str()), "board {name} has no {arch} CPU");
+            name
+        }
+        ([], "riscv32" | "riscv64") => "qemu_virt_riscv",
+        ([], "aarch64") => "qemu_virt_arm64",
+        ([], "arm") => "qemu_mps2_an505",
+        ([], _) => panic!("no board for target architecture {arch}"),
+        _ => panic!("more than one board: {chosen:?}"),
     };
-    println!("cargo:rustc-link-arg-bins=-T{dir}/link/{script}");
-    println!("cargo:rerun-if-changed=link/{script}");
+    println!("cargo:rustc-check-cfg=cfg(board, values(any()))");
+    println!("cargo:rustc-cfg=board=\"{board}\"");
+    let dir = var("CARGO_MANIFEST_DIR");
+    println!("cargo:rustc-link-arg-bins=-L{dir}/link");
+    println!("cargo:rustc-link-arg-bins=-T{dir}/link/{board}.ld");
+    println!("cargo:rerun-if-changed=link");
 }

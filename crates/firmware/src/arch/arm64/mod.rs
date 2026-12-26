@@ -6,7 +6,7 @@
 //! vector it takes tells a task from the kernel, so a fault in the kernel is
 //! recognised directly. Interrupts stay masked from exception entry to `eret`.
 use crate::board::{irq, timer};
-use crate::tasks::{interrupted, kernel_entry, Entered, Fault};
+use crate::tasks::{interrupted, kernel_entry, serve, Entered, Fault};
 use core::arch::asm;
 use kernel_core::context::{ARM64_SAVE_AREA, PC, STATUS};
 use kernel_core::memory::{Access, Range};
@@ -152,15 +152,7 @@ extern "C" fn kernel_fault() -> ! {
 #[no_mangle]
 unsafe extern "C" fn handle_irq() -> *mut Context {
     let Some(line) = irq::claim() else { return interrupted() };
-    let next = if line != timer::IRQ {
-        kernel_entry(Entered::Interrupt(line))
-    } else if timer::ack() {
-        kernel_entry(Entered::Tick)
-    } else {
-        interrupted()
-    };
-    irq::complete(line);
-    next
+    serve(line)
 }
 
 /// Handle a system call or fault of a task.
