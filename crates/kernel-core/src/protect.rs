@@ -333,7 +333,8 @@ pub fn mpu(range: Range, access: Access) -> (r: MpuRegion)
 }
 
 /// What unprivileged code may do with these regions on. Without a match it may do
-/// nothing; the rest of the default memory map is for privileged code only.
+/// nothing; the rest of the default memory map is for privileged code only. That no
+/// other region is on is trusted: one more could allow more.
 pub open spec fn mpu_allows(words: Seq<MpuRegion>, a: int, how: Use) -> bool {
     exists|i: int| 0 <= i < words.len() && #[trigger] words[i].matches(a) && words[i].allows(how)
 }
@@ -378,7 +379,8 @@ proof fn lemma_nothing_granted(l: Layout, task: int, a: int, how: Use)
 
 /// With the PMP entries of its regions, a task can do nothing at all with the
 /// kernel's memory or the stack of another task. The last condition is what `pmp`
-/// guarantees.
+/// guarantees. That no entry behind these allows more is trusted, unless `deny_rest`
+/// shuts them out.
 pub proof fn pmp_isolates(l: Layout, task: int, r: Pmp, bits: PmpBits, a: int, how: Use)
     requires
         l.wf(),

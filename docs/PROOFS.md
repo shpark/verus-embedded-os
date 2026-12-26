@@ -209,6 +209,11 @@ Trusted here are:
   known to differ: the RISC-V cores of the RP2350, at the edges of the code region. The linker
   script keeps kernel memory and stacks away from there; see [TRUSTED.md](TRUSTED.md).
 - That the firmware writes exactly these values to the registers.
+- That nothing else in the registers allows more. On Armv8-M, no other MPU region may be on; the
+  firmware turns them off at the start. On RISC-V, the same goes for PMP entries behind ours,
+  unless `deny_rest` shuts them out: then our last entry matches every address, and `pmp` is
+  proven to leave the others no say. All RISC-V boards here set it. The RP2350 needs it, since
+  its RISC-V cores have fixed entries that allow access.
 
 This end-to-end statement holds for the PMP and the MPU only. arm64 has no counterpart yet: its
 page tables are not verified, so there the argument ends at link 2.
