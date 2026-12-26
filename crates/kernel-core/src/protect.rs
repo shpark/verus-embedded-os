@@ -363,7 +363,7 @@ pub open spec fn off_limits(l: Layout, task: int, a: int) -> bool {
     l.kernel.has(a) || exists|other: int| 0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a)
 }
 
-proof fn lemma_nothing_granted(l: Layout, task: int, a: int, how: Use)
+pub proof fn lemma_nothing_granted(l: Layout, task: int, a: int, how: Use)
     requires
         l.wf(),
         0 <= task < MAX_TASKS,

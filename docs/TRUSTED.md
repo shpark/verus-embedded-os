@@ -12,9 +12,13 @@ The proofs assume these are correct:
   is real memory. On
   Armv8-M also the registers that the hardware saves by itself
 - For isolation: the functions in `protect.rs` that say what the hardware makes of PMP and
-  MPU registers, that the firmware writes the words computed there, that the arm64 page
-  tables are as `Layout::regions` says, that tasks run unprivileged, and that every variable of the
+  MPU registers, those in `paging.rs` that say how arm64 walks page tables and reads its registers,
+  that the firmware writes the words computed in both files to the right places, that tasks run unprivileged, and that every variable of the
   kernel lies in the section `.bss.kernel`. `check.sh` looks for strays
+- On arm64 also the barriers and TLB flushes in `mmu.rs`: that no stale entry of the TLB survives a
+  change of stacks, and that the MMU sees the tables as they were written. The rights of a page change
+  while its entry is valid, without break-before-make; we believe that Arm allows this, but did not
+  find the rule in the manual
 - Interrupt handlers, which are part of the application but run inside the kernel. A
   handler that does not serve its device, or runs for long, stops everything else
 - The specification itself must say what we want: `spec.rs`, `sched::State` with its
@@ -32,6 +36,9 @@ The proofs assume these are correct:
     off, the image clean to the point of coherency, and at the address that its header asks
     for. Boot code checks the level and the address. UART usable without setup for output.
     Firmware that stays at EL3, such as TF-A, is trusted too
+    The proof of the page tables needs that no second stage of translation is on. When entered at
+    EL2, boot code turns it off. When entered at EL1, that is up to the software at EL2. Boot
+    code also sets `TCR2_EL1` to 0 where it exists, since it can change what page table entries mean
   - `mps2-an505`: Secure state, 20 MHz system clock
   - ESP32-C6: 40 MHz crystal, the pins of UART0 as they are at reset, and that nothing
     runs on its second, low-power CPU, which the PMP does not limit

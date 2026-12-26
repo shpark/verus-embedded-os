@@ -55,7 +55,7 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
 derives properties from the specification alone. `dispatcher.rs` adds what a kernel
 entry needs around it, `context.rs` has the programs that save and restore tasks,
 `memory.rs` decides what tasks may access, and `protect.rs` turns that into words for
-the registers of the memory protection.
+the registers of the memory protection. `paging.rs` does this for the page tables of arm64.
 
     Kernel::new()                       only the idle task
     init_semaphore(index, units)        before start
@@ -71,6 +71,8 @@ the registers of the memory protection.
     regions(task)                       what the task may access
     pmp(regions, bits, deny_rest)       PMP entries for RISC-V
     mpu(range, access)                  MPU region for Armv8-M
+    level1, level2, level3              entries of the page tables for arm64
+    page(address, access)               one page, to change stacks
 
 `Event` is `Tick`, `Yield`, `Sleep`, `SemTake`, `SemGive`, `Lock`, `Unlock`,
 `Send`, `Receive`, `Stop`, or from interrupt handlers `Signal` and `Post`. Those that can

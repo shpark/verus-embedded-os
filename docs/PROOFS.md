@@ -162,6 +162,7 @@ This is the code that runs. All of it is checked against contracts.
 | [`types.rs`](../crates/kernel-core/src/types.rs) | `TaskId::new`, `Priority::new` | Accept exactly the values in range |
 | [`memory.rs`](../crates/kernel-core/src/memory.rs) | `Layout::check`, `stack`, `regions`, `napot` | See [Isolation](#isolation) |
 | [`protect.rs`](../crates/kernel-core/src/protect.rs) | `pmp`, `mpu` | See [Isolation](#isolation) |
+| [`paging.rs`](../crates/kernel-core/src/paging.rs) | `level1`, `level2`, `level3`, `page`, `pages`, `covered` | See [Isolation](#isolation) |
 | [`context.rs`](../crates/kernel-core/src/context.rs) | `riscv_save`, `riscv_restore`, and the same for `arm64` and `v8m` | See [Contexts](#contexts) |
 
 Small helpers are left out. They are verified too.
@@ -215,8 +216,23 @@ Trusted here are:
   proven to leave the others no say. All RISC-V boards here set it. The RP2350 needs it, since
   its RISC-V cores have fixed entries that allow access.
 
-This end-to-end statement holds for the PMP and the MPU only. arm64 has no counterpart yet: its
-page tables are not verified, so there the argument ends at link 2.
+On arm64, page tables take the place of these registers, in
+[`paging.rs`](../crates/kernel-core/src/paging.rs):
+
+- `level1`, `level2`, `level3` and `page` compute the entries. `translate` models how the
+  hardware walks the three tables, and `tables_allow` what a task can then do.
+- `tables_allow_the_regions`: at every address, a task can do exactly what its regions permit, and
+  an address leads to the memory at that same address. This includes the devices, which tasks cannot use.
+- `swapping_stacks_is_enough`: when tasks change, the tables are right again once the pages of the
+  old stack are closed and those of the new one opened.
+- `tables_allow_the_kernel`: the kernel can use its whole image and the devices, but it executes
+  nothing except code.
+- `registers_are_right`: our values of `TCR_EL1` and `SCTLR_EL1` make the hardware walk as modelled.
+- `tables_isolate` is the counterpart of `pmp_isolates`: a task can do nothing with an
+  address that leads to kernel memory or to the stack of another task.
+
+Trusted are the model of the walk and of the registers, that `mmu.rs` writes these words to the
+right places, and its barriers and TLB flushes: no proof says that the hardware forgets old entries.
 
 ## The helper lemmas
 
@@ -241,7 +257,8 @@ The most important points; [TRUSTED.md](TRUSTED.md) has the full list.
 
 - **The firmware**: boot, drivers, the rest of the trap handlers, and interrupt handlers of
   applications. It must also call the verified code correctly.
-- **The models of the hardware**: what an instruction does, and what PMP and MPU registers mean.
+- **The models of the hardware**: what an instruction does, and what PMP and
+  MPU registers and page tables mean.
 - **How long anything takes.** Time is counted in ticks, not in microseconds.
 - **Progress.** A task can starve behind more urgent ones, and tasks can deadlock on mutexes.
 - **Privacy between tasks.** They share the variables of the application.

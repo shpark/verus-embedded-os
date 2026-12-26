@@ -488,7 +488,7 @@ pub proof fn save_areas_are_apart(l: Layout, task: int, other: int, words: int, 
     }
 }
 
-proof fn lemma_stack(l: Layout, task: int)
+pub proof fn lemma_stack(l: Layout, task: int)
     requires
         l.wf(),
         0 <= task < MAX_TASKS,

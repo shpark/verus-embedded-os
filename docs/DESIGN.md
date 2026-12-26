@@ -44,7 +44,9 @@ RISC-V, page tables on arm64, the MPU on Armv8-M.
 kernel's memory or to another task's stack. The layout comes from the linker, and is
 checked at boot. Every region is a power of two in size and starts at a multiple of it,
 since the PMP of some chips can express nothing else. `protect.rs` computes the words for the
-PMP and MPU registers, and is proven to give a task exactly these regions. Tasks reach the kernel, the console, the LED and the clock only by system call.
+PMP and MPU registers, and is proven to give a task exactly these regions. On arm64,
+`paging.rs` does the same for every entry of the page tables and the registers that govern
+them, also after a change of stacks. Tasks reach the kernel, the console, the LED and the clock only by system call.
 They share the variables of the application, so isolation is
 between a task and the kernel, and between stacks, not between the data of two tasks.
 
@@ -127,6 +129,7 @@ derives from `next` alone:
 | Save areas are aligned, in the kernel's memory, and apart from each other | `memory::save_areas_are_apart` |
 | A task cannot access the kernel's memory or another stack, nor execute what any task can write | `memory::tasks_are_isolated` |
 | The PMP and MPU words of a task give it no access to the kernel's memory or another stack | `protect::pmp_isolates`, `mpu_isolates` |
+| The arm64 page tables of a task give it no access there either, also after a change of stacks | `paging::tables_isolate`, `swapping_stacks_is_enough` |
 | Each call gets its result exactly once | `Dispatcher::call`, `resume` |
 | A stopped task never runs again, and its stop changes nothing else | `stopped_for_good`, `stop_is_contained` |
 | No task waits for something that is available | `no_lost_wakeup` |
