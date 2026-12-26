@@ -7,11 +7,14 @@ const FINISHER: *mut u32 = 0x10_0000 as *mut u32;
 /// QEMU needs no UART setup.
 pub fn init() {}
 
-pub fn putc(b: u8) {
+pub fn putc(b: u8) -> bool {
     // SAFETY: fixed, always-mapped UART registers.
     unsafe {
-        while UART_LSR.read_volatile() & LSR_THR_EMPTY == 0 {}
-        UART_THR.write_volatile(b);
+        let room = UART_LSR.read_volatile() & LSR_THR_EMPTY != 0;
+        if room {
+            UART_THR.write_volatile(b);
+        }
+        room
     }
 }
 
@@ -116,9 +119,15 @@ pub mod timer {
     ///
     /// # Safety
     /// Call only from the timer interrupt.
-    pub unsafe fn ack() {
+    pub unsafe fn ack() -> bool {
         let lo = MTIMECMP.read_volatile() as u64;
         let hi = MTIMECMP.add(1).read_volatile() as u64;
-        set_deadline((hi << 32 | lo) + CYCLES_PER_TICK);
+        let deadline = hi << 32 | lo;
+        // The interrupt may stay pending for a moment after the deadline has moved.
+        if now() < deadline {
+            return false;
+        }
+        set_deadline(deadline + CYCLES_PER_TICK);
+        true
     }
 }

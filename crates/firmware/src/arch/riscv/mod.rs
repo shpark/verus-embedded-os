@@ -4,7 +4,7 @@
 //! context on the task's own stack, switches to the kernel stack, and calls
 //! `handle_trap`, which returns the frame to resume. `mscratch` holds the
 //! kernel stack while a task runs and 0 while the kernel runs, so a fault in
-//! the kernel is recognised and reported without overwriting its stack.
+//! the kernel, or while saving a task's context, is recognised and reported.
 //! Hardware keeps interrupts masked until `mret`, so a kernel entry is never
 //! preempted.
 use crate::board::{irq, timer};
@@ -31,12 +31,12 @@ const _: () = assert!(core::mem::size_of::<Frame>() == 32 * XB);
 
 global_asm!(
     r#"
-    # Load or store one register-sized word at word index \i from sp.
-    .macro ST r, i
+    # Load or store one register-sized word at word index \i from \base.
+    .macro ST r, i, base=sp
     .if {xb} == 8
-    sd \r, \i*8(sp)
+    sd \r, \i*8(\base)
     .else
-    sw \r, \i*4(sp)
+    sw \r, \i*4(\base)
     .endif
     .endm
     .macro LD r, i
@@ -85,15 +85,22 @@ global_asm!(
 trap_entry:
     csrrw sp, mscratch, sp
     beqz sp, 1f                 # trapped in the kernel itself
-    csrrw sp, mscratch, sp      # back to the task's stack
-    addi sp, sp, -32*{xb}
+    ST t0, -1                   # on the kernel stack
+    ST t1, -2
+    mv t1, sp
+    csrrw t0, mscratch, zero    # in the kernel from here on: if the task's sp is
+    addi sp, t0, -32*{xb}       # bad, storing the frame is a fault in the kernel
     FRAME ST
+    mv a0, sp
+    mv sp, t1
+    LD t0, -1                   # the values of t0 and t1 that FRAME missed
+    LD t1, -2
+    ST t0, 2, a0
+    ST t1, 3, a0
     csrr t0, mepc
     csrr t1, mstatus
-    ST t0, 29
-    ST t1, 30
-    mv a0, sp
-    csrrw sp, mscratch, zero
+    ST t0, 29, a0
+    ST t1, 30, a0
     call handle_trap
     .globl resume
 resume:                         # a0 = frame of the task to run
@@ -104,14 +111,15 @@ resume:                         # a0 = frame of the task to run
     csrw mstatus, t1
     la t0, __stack_top
     csrw mscratch, t0
+    addi t0, sp, 31*{xb}        # another task's lr must not pair with this task's sc:
+    sc.w zero, zero, (t0)       # end the reservation, if any, by a store to the padding
     FRAME LD
     addi sp, sp, 32*{xb}
     mret
 
-1:  csrr sp, mscratch           # keep using the interrupted kernel stack
+1:  la sp, __stack_top          # sp may be the problem, so start afresh
     la t0, early_trap           # a second fault just exits
     csrw mtvec, t0
-    andi sp, sp, -16
     call kernel_fault
 "#,
     xb = const XB,
@@ -187,7 +195,9 @@ unsafe extern "C" fn handle_trap(frame: *mut Frame) -> *mut Frame {
     let (cause, tval) = cause_and_value();
     let why = match cause {
         CAUSE_TIMER => {
-            timer::ack();
+            if !timer::ack() {
+                return frame;
+            }
             Entered::Tick
         }
         CAUSE_EXTERNAL => {
@@ -222,6 +232,16 @@ pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
 pub fn mask_interrupts() {
     // SAFETY: clears mstatus.MIE only.
     unsafe { asm!("csrci mstatus, 8") };
+}
+
+/// Run `f` with interrupts masked.
+pub fn masked<T>(f: impl FnOnce() -> T) -> T {
+    let old: usize;
+    // SAFETY: clears mstatus.MIE, and sets it again only if it was set.
+    unsafe { asm!("csrrci {}, mstatus, 8", out(reg) old) };
+    let result = f();
+    unsafe { asm!("csrs mstatus, {}", in(reg) old & 8) };
+    result
 }
 
 pub fn wait_for_interrupt() {

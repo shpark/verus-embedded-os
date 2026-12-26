@@ -18,11 +18,14 @@ pub fn init() {
     }
 }
 
-pub fn putc(b: u8) {
+pub fn putc(b: u8) -> bool {
     // SAFETY: as above.
     unsafe {
-        while UART_STATE.read_volatile() & STATE_TX_FULL != 0 {}
-        UART_DATA.write_volatile(b as u32);
+        let room = UART_STATE.read_volatile() & STATE_TX_FULL == 0;
+        if room {
+            UART_DATA.write_volatile(b as u32);
+        }
+        room
     }
 }
 
@@ -93,5 +96,7 @@ pub mod timer {
     ///
     /// # Safety
     /// Call only from the SysTick handler.
-    pub unsafe fn ack() {}
+    pub unsafe fn ack() -> bool {
+        true
+    }
 }

@@ -191,5 +191,17 @@
         "quit\n"
       ]
     ]
+  },
+  {
+    "name": "bad-stack",
+    "image": "bad_stack",
+    "description": "A wild stack pointer stops the system with a report.",
+    "enabled_by_default": true,
+    "expected_exit": 1,
+    "timeout": 15,
+    "ordered_patterns": [
+      "bad-stack: start",
+      "PANIC: "
+    ]
   }
 ]

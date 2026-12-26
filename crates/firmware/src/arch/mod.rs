@@ -7,11 +7,13 @@
 //! - `unsafe fn set_result(frame, result)`: what `syscall` returns in that task
 //! - `fn wait_for_interrupt()`: used by the idle task
 //! - `fn mask_interrupts()`: used when panicking
+//! - `fn masked(f)`: run `f` with interrupts masked, then restore the previous mask
 //! - boot code that masks interrupts, sets up memory, and calls `kmain`
 //! - `reg_task_a`, `reg_task_b`: see `selftest`
 //!
 //! A port must run each kernel entry to completion with every kernel-entering
-//! interrupt masked, save the complete context of the interrupted task, and
+//! interrupt masked, save the complete context of the interrupted task, clear
+//! any exclusive reservation that the CPU keeps for load-linked instructions, and
 //! call `tasks::kernel_entry` exactly once per tick, device interrupt or system
 //! call, resuming what it returns. It completes a device interrupt after that call. A fault inside the kernel must be reported without
 //! re-entering it.

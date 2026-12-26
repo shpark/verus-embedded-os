@@ -163,7 +163,10 @@ unsafe extern "C" fn handle_trap(frame: *mut Frame, is_irq: usize) -> *mut Frame
     let why = if is_irq != 0 {
         let Some(line) = irq::claim() else { return frame };
         let why = if line == timer::IRQ {
-            timer::ack();
+            if !timer::ack() {
+                irq::complete(line);
+                return frame;
+            }
             Entered::Tick
         } else {
             Entered::Interrupt(line)
@@ -198,6 +201,16 @@ pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
 pub fn mask_interrupts() {
     // SAFETY: sets PSTATE.I and PSTATE.F only.
     unsafe { asm!("msr daifset, #3") };
+}
+
+/// Run `f` with interrupts masked.
+pub fn masked<T>(f: impl FnOnce() -> T) -> T {
+    let old: usize;
+    // SAFETY: sets PSTATE.I and PSTATE.F, then restores them.
+    unsafe { asm!("mrs {}, daif", "msr daifset, #3", out(reg) old) };
+    let result = f();
+    unsafe { asm!("msr daif, {}", in(reg) old) };
+    result
 }
 
 pub fn wait_for_interrupt() {

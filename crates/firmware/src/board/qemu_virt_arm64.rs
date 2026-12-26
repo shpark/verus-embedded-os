@@ -10,11 +10,14 @@ const FR_TXFF: u32 = 1 << 5;
 /// QEMU needs no UART setup.
 pub fn init() {}
 
-pub fn putc(b: u8) {
+pub fn putc(b: u8) -> bool {
     // SAFETY: fixed, always-mapped UART registers.
     unsafe {
-        while UART_FR.read_volatile() & FR_TXFF != 0 {}
-        UART_DR.write_volatile(b as u32);
+        let room = UART_FR.read_volatile() & FR_TXFF == 0;
+        if room {
+            UART_DR.write_volatile(b as u32);
+        }
+        room
     }
 }
 
@@ -91,6 +94,8 @@ pub mod timer {
 
     /// The EL1 physical timer is PPI 14.
     pub const IRQ: usize = 16 + 14;
+    /// The deadline has passed.
+    const CTL_ISTATUS: u64 = 1 << 2;
 
     fn cycles_per_tick() -> u64 {
         let hz: u64;
@@ -114,9 +119,16 @@ pub mod timer {
     ///
     /// # Safety
     /// Call only from the interrupt handler.
-    pub unsafe fn ack() {
+    pub unsafe fn ack() -> bool {
+        // The interrupt may stay pending for a moment after the deadline has moved.
+        let control: u64;
+        asm!("mrs {}, cntp_ctl_el0", out(reg) control);
+        if control & CTL_ISTATUS == 0 {
+            return false;
+        }
         let deadline: u64;
         asm!("mrs {}, cntp_cval_el0", out(reg) deadline);
         asm!("msr cntp_cval_el0, {}", "isb", in(reg) deadline + cycles_per_tick());
+        true
     }
 }

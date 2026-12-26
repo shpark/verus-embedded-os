@@ -16,19 +16,22 @@ verify() {
     # Force a rerun: a cached build prints no verification result.
     touch crates/kernel-core/src/lib.rs
     local out
-    out=$(CARGO_TARGET_DIR=target/verus cargo verus verify -p kernel-core --locked 2>&1) || { echo "$out"; return 1; }
+    out=$(CARGO_TARGET_DIR=target/verus cargo verus verify -p kernel-core --locked -- --no-cheating 2>&1) || { echo "$out"; return 1; }
     grep 'verification results' <<<"$out" || { echo "$out"; echo "FAIL: nothing was verified"; return 1; }
 }
 
 targets=(riscv32imac-unknown-none-elf riscv64imac-unknown-none-elf
     aarch64-unknown-none-softfloat thumbv8m.main-none-eabi)
 
-# Build every target in one cargo run, then test them in parallel.
+# Build every target in one cargo run, then test them in parallel. Both profiles
+# are tested: optimization can expose mistakes in assembly and volatile accesses.
 firmware() {
     local t rc=0 pids=()
     cargo build -q -p firmware --locked "${targets[@]/#/--target=}" || return 1
+    cargo build -q -p firmware --locked --release "${targets[@]/#/--target=}" || return 1
     for t in "${targets[@]}"; do
-        scripts/qemu-test.py --elf-dir "target/$t/debug" >"$logs/$t" 2>&1 & pids+=($!)
+        { scripts/qemu-test.py --elf-dir "target/$t/debug" && scripts/qemu-test.py --elf-dir "target/$t/release"
+        } >"$logs/$t" 2>&1 & pids+=($!)
     done
     for t in "${!targets[@]}"; do
         wait "${pids[$t]}" || rc=1

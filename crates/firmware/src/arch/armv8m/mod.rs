@@ -166,7 +166,9 @@ unsafe extern "C" fn handle_trap(frame: *mut Frame, kind: u32) -> *mut Frame {
             args: [(*frame).r0 as usize, (*frame).r1 as usize, (*frame).r2 as usize],
         },
         1 => {
-            timer::ack();
+            if !timer::ack() {
+                return frame;
+            }
             Entered::Tick
         }
         _ => {
@@ -195,6 +197,16 @@ pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
 pub fn mask_interrupts() {
     // SAFETY: sets PRIMASK only.
     unsafe { asm!("cpsid i") };
+}
+
+/// Run `f` with interrupts masked.
+pub fn masked<T>(f: impl FnOnce() -> T) -> T {
+    let old: u32;
+    // SAFETY: sets PRIMASK, then restores it.
+    unsafe { asm!("mrs {}, primask", "cpsid i", out(reg) old) };
+    let result = f();
+    unsafe { asm!("msr primask, {}", in(reg) old) };
+    result
 }
 
 pub fn wait_for_interrupt() {
