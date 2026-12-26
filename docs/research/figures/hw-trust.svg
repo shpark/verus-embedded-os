@@ -1,0 +1,59 @@
+<svg width="678" height="295" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-64 -8 678 295" role="img" aria-labelledby="hw-trust-t hw-trust-d" xmlns="http://www.w3.org/2000/svg">
+<title id="hw-trust-t">Where the proof ends</title>
+<desc id="hw-trust-d">Four layers from top to bottom. Kernel core: proven. Values for the hardware, which are context programs and PMP and MPU words: proven. Firmware that writes them, and drivers, traps and boot: tested. Rules that say what the hardware does: assumed. The chip is below all of them.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="-64" y="-8" width="678" height="295" fill="#fff"/>
+<rect class="bar" x="0" y="0" width="330" height="50"/>
+<text class="name" x="165" y="21" text-anchor="middle">Kernel core</text>
+<text x="165" y="39" text-anchor="middle">scheduling, IPC, time limits, isolation</text>
+<text x="-12" y="30" text-anchor="end">proven</text>
+<rect class="bar" x="0" y="76" width="330" height="50"/>
+<text class="name" x="165" y="97" text-anchor="middle">Values for the hardware</text>
+<text x="165" y="115" text-anchor="middle">context programs, PMP and MPU words</text>
+<text x="-12" y="106" text-anchor="end">proven</text>
+<path class="wave" fill="none" d="M 165 50 L 165 70"/>
+<path class="dot" d="M165 76 L161.2 67 L168.8 67 Z"/>
+<rect class="wave" x="0" y="152" width="330" height="50"/>
+<text class="name" x="165" y="173" text-anchor="middle">Firmware</text>
+<text x="165" y="191" text-anchor="middle">register writes, drivers, traps, boot</text>
+<text x="-12" y="182" text-anchor="end">tested</text>
+<path class="wave" fill="none" d="M 165 126 L 165 146"/>
+<path class="dot" d="M165 152 L161.2 143 L168.8 143 Z"/>
+<rect class="wave" x="0" y="228" width="330" height="50"/>
+<text class="name" x="165" y="249" text-anchor="middle">Chip</text>
+<text x="165" y="267" text-anchor="middle">RP2350, ESP32-C6</text>
+<path class="wave" fill="none" d="M 165 202 L 165 222"/>
+<path class="dot" d="M165 228 L161.2 219 L168.8 219 Z"/>
+<rect class="wave" x="390" y="76" width="170" height="50"/>
+<text class="name" x="475" y="97" text-anchor="middle">Hardware rules</text>
+<text x="475" y="115" text-anchor="middle">assumed</text>
+<path class="wave" fill="none" d="M 390 101 L 336 101"/>
+<path class="dot" d="M330 101 L339 97.2 L339 104.8 Z"/>
+<path class="wave second" fill="none" d="M 475 253 L 475 132"/>
+<path class="dot" d="M475 126 L478.8 135 L471.2 135 Z"/>
+<path class="wave second" fill="none" d="M 330 253 L 475 253"/>
+<text x="487" y="171" text-anchor="start">test the rules</text>
+<text x="487" y="189" text-anchor="start">against the chip</text>
+</svg>
