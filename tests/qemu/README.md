@@ -1,6 +1,6 @@
 # QEMU Test Harness
 
-`scripts/qemu-test.py` runs RV32 firmware images via `scripts/run-qemu.sh` and
+`scripts/qemu-test.py` runs firmware images via `scripts/run-qemu.sh` and
 validates guest exit codes, timeouts, forbidden markers (e.g. `PANIC:`), and
 ordered serial trace patterns.
 
@@ -20,7 +20,7 @@ scripts/qemu-test.py
 scripts/qemu-test.py --scenario m1-preempt --elf path/to/firmware --timeout 15
 ```
 
-## Proposed M1 serial markers
+## M1 serial markers
 
 To keep the QEMU assertions decoupled from exact log formatting, M1 scenarios
 look for concise markers on UART:
@@ -39,5 +39,4 @@ look for concise markers on UART:
   4. `task:high wake`
   5. `m1: pass`, followed by QEMU finisher exit `0`
 
-Once M1 firmware lands on `main`, flip `enabled_by_default` for `m1-preempt` in
-`tests/qemu/scenarios.json` and invoke `scripts/qemu-test.py` from `scripts/check.sh`.
+`scripts/check.sh` runs every default scenario on each supported target.

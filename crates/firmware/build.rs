@@ -1,5 +1,9 @@
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    println!("cargo:rustc-link-arg-bins=-T{dir}/link.ld");
-    println!("cargo:rerun-if-changed=link.ld");
+    let script = match std::env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
+        "riscv32" | "riscv64" => "qemu_virt_riscv.ld",
+        arch => panic!("no board support for target architecture {arch}"),
+    };
+    println!("cargo:rustc-link-arg-bins=-T{dir}/link/{script}");
+    println!("cargo:rerun-if-changed=link/{script}");
 }

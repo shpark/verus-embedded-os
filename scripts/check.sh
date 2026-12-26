@@ -20,17 +20,26 @@ verify() {
     grep 'verification results' <<<"$out" || { echo "$out"; echo "FAIL: nothing was verified"; return 1; }
 }
 
+targets=(riscv32imac-unknown-none-elf riscv64imac-unknown-none-elf)
+
+# Build every target in one cargo run, then test them in parallel.
 firmware() {
-    local out
-    cargo build -q -p firmware --target riscv32imac-unknown-none-elf --locked || return 1
-    out=$(scripts/run-qemu.sh target/riscv32imac-unknown-none-elf/debug/firmware) || { echo "$out"; echo "FAIL: QEMU"; return 1; }
-    echo "$out"
-    grep -q 'verus-kernel: boot ok' <<<"$out" || { echo "FAIL: no boot message"; return 1; }
-    grep -q 'verus-kernel: context switch ok' <<<"$out" || { echo "FAIL: context switch self-test"; return 1; }
+    local t rc=0 pids=()
+    cargo build -q -p firmware --locked "${targets[@]/#/--target=}" || return 1
+    for t in "${targets[@]}"; do
+        scripts/qemu-test.py --elf "target/$t/debug/firmware" >"$logs/$t" 2>&1 & pids+=($!)
+    done
+    for t in "${!targets[@]}"; do
+        wait "${pids[$t]}" || rc=1
+        echo "-- ${targets[$t]}"; cat "$logs/${targets[$t]}"
+    done
+    return $rc
 }
 
+harness() { scripts/qemu-test.py --self-test; }
+
 logs=$(mktemp -d); trap 'rm -rf "$logs"' EXIT
-steps=(escapes verify firmware); pids=()
+steps=(escapes harness verify firmware); pids=()
 for s in "${steps[@]}"; do "$s" >"$logs/$s" 2>&1 & pids+=($!); done
 rc=0
 for i in "${!steps[@]}"; do

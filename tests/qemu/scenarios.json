@@ -15,7 +15,7 @@
   {
     "name": "m1-preempt",
     "description": "M1 milestone: lower-priority task is preempted by timer tick in favor of higher-priority task, then resumes and exits cleanly.",
-    "enabled_by_default": false,
+    "enabled_by_default": true,
     "expected_exit": 0,
     "timeout": 10,
     "must_contain": [
@@ -35,7 +35,7 @@
   {
     "name": "m1-sleep-wake",
     "description": "M1 sleep/wake scenario: high-priority task sleeps, low-priority task runs while it sleeps, timer wakes high-priority task to preempt low.",
-    "enabled_by_default": false,
+    "enabled_by_default": true,
     "expected_exit": 0,
     "timeout": 10,
     "must_contain": [
@@ -50,6 +50,19 @@
       "task:low run",
       "task:high wake",
       "m1: pass"
+    ]
+  },
+  {
+    "name": "context-switch",
+    "description": "Registers survive round-robin preemption.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 10,
+    "must_contain": [
+      "verus-kernel: context switch ok"
+    ],
+    "must_not_contain": [
+      "PANIC:"
     ]
   }
 ]

@@ -16,7 +16,7 @@ _start:
     la sp, __stack_top
     la t0, early_trap
     csrw mtvec, t0
-    la t0, __bss_start
+    la t0, __bss_start          # both ends are 16-byte aligned
     la t1, __bss_end
 1:  bgeu t0, t1, 2f
     sw zero, 0(t0)
@@ -26,7 +26,7 @@ _start:
 3:  wfi
     j 3b
 
-    # Used until trap::start installs trap_entry: report failure to QEMU.
+    # Used until arch::start installs trap_entry: report failure to QEMU.
     .balign 4
 early_trap:
     li t0, 0x100000
