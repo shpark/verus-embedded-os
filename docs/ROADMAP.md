@@ -106,7 +106,9 @@ model, not a driver. The chips differ too:
 ## Still missing on the boards
 
 - Pico 2: the text on UART0 is untested.
-- Pico 2: starting from flash is untested on the RISC-V cores.
+- Pico 2: starting from flash is untested on the RISC-V cores. On the Arm cores, only `blinky` was tried.
+- ESP32-C6: from flash, only `blinky` was tried. The commands in [Blinky](../tests/qemu/README.md#blinky)
+  that save the flash and write it back are untested.
 - Pico 2: recovery from a hang without the button, see step 3.
 
 Tests run from RAM. Writing flash needs the approval of the board's owner.
