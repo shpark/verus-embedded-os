@@ -1,10 +1,9 @@
 //! Armv8-M Mainline port: Secure state, privileged, no FPU.
 //!
 //! Tasks run in Thread mode on PSP; the kernel runs in Handler mode on MSP.
-//! SVCall and SysTick are the only ways into the kernel. They share one
-//! priority, so neither can preempt the other and each kernel entry is atomic.
-//! Because of that the switch happens in the handler itself, without PendSV.
-//! Any other interrupt added later must not enter the kernel.
+//! SVCall, SysTick and device interrupts are the only ways into the kernel. They
+//! share one priority, so none can preempt another and each kernel entry is
+//! atomic. Because of that the switch happens in the handler itself, without PendSV.
 //!
 //! PSPLIM makes the hardware stop a task that overflows its stack.
 use crate::board::timer;
@@ -49,7 +48,14 @@ svc_entry:
     tst lr, #4                  @ from a task (PSP)?
     beq 1f
     ENTER 0
-1:  ldr r0, [sp]                @ from start(): the first frame, stacked as r0
+1:  ldr r2, =0xE000ED1C         @ from start(): give SVCall the kernel's priority,
+    ldr r3, [r2]                @ then let the interrupts of that priority pend
+    orr r3, r3, #{priority} << 24
+    str r3, [r2]
+    dsb
+    movs r3, #0
+    msr basepri, r3
+    ldr r0, [sp]                @ the first frame, stacked as r0
     ldr r1, =__stack_top
     mov sp, r1
 resume:                         @ r0 = frame of the task to run
@@ -62,14 +68,20 @@ resume:                         @ r0 = frame of the task to run
     .type systick_entry, %function
     .thumb_func
 systick_entry:
-    tst lr, #4
-    beq 1f
-    ENTER 1
-1:  tst lr, #8                  @ from a handler: priorities are broken
+    tst lr, #4                  @ not from a task: priorities are broken
     beq.w fault_entry
-    bx lr                       @ start() has not reached its svc yet
+    ENTER 1
+
+    .globl irq_entry
+    .type irq_entry, %function
+    .thumb_func
+irq_entry:
+    tst lr, #4
+    beq.w fault_entry
+    ENTER 2
     .ltorg
-"#
+"#,
+    priority = const KERNEL_PRIORITY,
 );
 
 /// Return to Secure Thread mode on PSP, with a basic (no FP) stack frame.
@@ -81,8 +93,10 @@ const XPSR_THUMB: u32 = 1 << 24;
 
 const SHPR2: *mut u32 = 0xE000_ED1C as *mut u32;
 const SHPR3: *mut u32 = 0xE000_ED20 as *mut u32;
-/// The lowest priority on every implementation, for SVCall and SysTick.
+/// The lowest priority on every implementation, for all kernel entries.
 const KERNEL_PRIORITY: u32 = 0xff;
+/// As BASEPRI, masks `KERNEL_PRIORITY`.
+const MASK_KERNEL_PRIORITY: u32 = 0x80;
 
 /// Build the first frame of a task at the top of its stack.
 ///
@@ -110,10 +124,13 @@ pub unsafe fn init_frame(stack_bottom: *mut u8, stack_top: *mut u8, entry: exter
 /// Call once, before any interrupt source is enabled, and with a frame from
 /// `init_frame`.
 pub unsafe fn start(first: *mut Frame) -> ! {
-    SHPR2.write_volatile(SHPR2.read_volatile() | KERNEL_PRIORITY << 24);
+    // Until `svc_entry` has the first frame, only SVCall may come: it is above
+    // BASEPRI, and everything else that is enabled is below.
+    SHPR2.write_volatile(SHPR2.read_volatile() & !(KERNEL_PRIORITY << 24));
     SHPR3.write_volatile(SHPR3.read_volatile() | KERNEL_PRIORITY << 24);
     timer::start();
-    asm!("dsb", "isb", "cpsie i", "svc #0", in("r0") first, options(noreturn))
+    asm!("msr basepri, {}", "dsb", "isb", "cpsie i", "svc #0",
+        in(reg) MASK_KERNEL_PRIORITY, in("r0") first, options(noreturn))
 }
 
 const CFSR_STKOF: u32 = 1 << 20;
@@ -142,24 +159,28 @@ extern "C" fn fault(exc_return: u32) -> ! {
 }
 
 #[no_mangle]
-unsafe extern "C" fn handle_trap(frame: *mut Frame, is_tick: u32) -> *mut Frame {
-    let why = if is_tick != 0 {
-        if !timer::ack() {
-            return frame;
+unsafe extern "C" fn handle_trap(frame: *mut Frame, kind: u32) -> *mut Frame {
+    let why = match kind {
+        0 => Entered::Syscall {
+            number: (*frame).r3_r12_lr[0] as usize,
+            args: [(*frame).r0 as usize, (*frame).r1 as usize, (*frame).r2 as usize],
+        },
+        1 => {
+            timer::ack();
+            Entered::Tick
         }
-        Entered::Tick
-    } else {
-        Entered::Syscall {
-            number: (*frame).r2 as usize,
-            args: [(*frame).r0 as usize, (*frame).r1 as usize],
+        _ => {
+            let ipsr: u32;
+            asm!("mrs {}, ipsr", out(reg) ipsr);
+            Entered::Interrupt(ipsr as usize - 16)
         }
     };
     kernel_entry(frame, why)
 }
 
-pub fn syscall(number: usize, [mut a, mut b]: [usize; 2]) -> [usize; 2] {
+pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
     // SAFETY: the trap handler preserves every register but the results.
-    unsafe { asm!("svc #0", in("r2") number, inout("r0") a, inout("r1") b) };
+    unsafe { asm!("svc #0", in("r3") number, inout("r0") a, inout("r1") b, in("r2") c) };
     [a, b]
 }
 

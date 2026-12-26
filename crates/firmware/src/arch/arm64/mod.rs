@@ -5,7 +5,7 @@
 //! it takes tells a task (first group) from the kernel (second group), so a
 //! fault in the kernel is recognised directly. Interrupts stay masked from
 //! exception entry to `eret`.
-use crate::board::timer;
+use crate::board::{irq, timer};
 use crate::tasks::{kernel_entry, Entered};
 use core::arch::{asm, global_asm};
 
@@ -161,23 +161,29 @@ extern "C" fn kernel_fault() -> ! {
 #[no_mangle]
 unsafe extern "C" fn handle_trap(frame: *mut Frame, is_irq: usize) -> *mut Frame {
     let why = if is_irq != 0 {
-        if !timer::ack() {
-            return frame;
-        }
-        Entered::Tick
+        let Some(line) = irq::claim() else { return frame };
+        let why = if line == timer::IRQ {
+            timer::ack();
+            Entered::Tick
+        } else {
+            Entered::Interrupt(line)
+        };
+        let next = kernel_entry(frame, why);
+        irq::complete(line);
+        return next;
     } else {
         let (esr, elr, far) = syndrome();
         if esr >> 26 & 0x3f != EC_SVC64 {
             panic!("trap: esr={esr:#x} elr={elr:#x} far={far:#x}");
         }
-        Entered::Syscall { number: (*frame).x[8], args: [(*frame).x[0], (*frame).x[1]] }
+        Entered::Syscall { number: (*frame).x[8], args: [(*frame).x[0], (*frame).x[1], (*frame).x[2]] }
     };
     kernel_entry(frame, why)
 }
 
-pub fn syscall(number: usize, [mut a, mut b]: [usize; 2]) -> [usize; 2] {
+pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
     // SAFETY: the trap handler preserves every register but the results.
-    unsafe { asm!("svc #0", in("x8") number, inout("x0") a, inout("x1") b) };
+    unsafe { asm!("svc #0", in("x8") number, inout("x0") a, inout("x1") b, in("x2") c) };
     [a, b]
 }
 

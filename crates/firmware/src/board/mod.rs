@@ -1,7 +1,12 @@
-//! Board layer. Each board provides `init`, `putc`, `exit`, and `timer::{start, ack}`.
+//! Board layer. Each board provides `init`, `putc`, `exit`, and the modules
 //!
-//! `init` prepares the console. `timer::ack` acknowledges a timer interrupt,
-//! schedules the next tick, and returns false if the interrupt was spurious.
+//! - `timer::{start, ack}`: the tick. `ack` ends a timer interrupt and schedules the next.
+//! - `irq::enable(line)`: let a device interrupt the core. Lines are numbered as
+//!   the interrupt controller does. Where software must claim and complete
+//!   interrupts, `irq` also has `claim` and `complete`, for the architecture layer.
+//! - `uart::{RX_IRQ, listen, read}`: receive from the console by interrupt.
+//!
+//! `init` prepares the console for output.
 
 /// Timer ticks per second.
 pub const TICK_HZ: u64 = 1000;

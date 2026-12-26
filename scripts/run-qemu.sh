@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a firmware ELF in QEMU, on the machine its ELF header calls for; exit status comes from the guest.
-# Exit status 124 means timeout.
+# Exit status 124 means timeout. The guest's console reads stdin if QEMU_STDIN is set.
 set -euo pipefail
 
 if [ $# -lt 1 ] || [ ! -f "$1" ]; then
@@ -20,5 +20,6 @@ case "$machine:$class" in
     *) echo "$0: unsupported ELF machine $machine, class $class" >&2; exit 2 ;;
 esac
 
+[ -n "${QEMU_STDIN:-}" ] || exec </dev/null
 exec timeout "${QEMU_TIMEOUT:-10}" "${qemu[@]}" -smp 1 \
-    -nographic -monitor none -no-reboot -kernel "$1" </dev/null
+    -nographic -monitor none -no-reboot -kernel "$1"

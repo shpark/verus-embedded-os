@@ -7,6 +7,8 @@ The proofs assume these are correct:
   preconditions of the `kernel-core` functions it calls. In particular
   `Kernel::dispatched` must hold at each `step`; it does if the kernel is only changed
   through its own methods and no two kernel entries overlap
+- Interrupt handlers, which are part of the application but run inside the kernel. A
+  handler that does not serve its device, or runs for long, stops everything else
 - The specification itself: `kernel::next` and `State::wf` must say what we want
 - The hardware (QEMU `virt`) and the linker script
 

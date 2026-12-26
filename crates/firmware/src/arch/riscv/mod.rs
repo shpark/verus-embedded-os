@@ -7,7 +7,7 @@
 //! the kernel is recognised and reported without overwriting its stack.
 //! Hardware keeps interrupts masked until `mret`, so a kernel entry is never
 //! preempted.
-use crate::board::timer;
+use crate::board::{irq, timer};
 use crate::tasks::{kernel_entry, Entered};
 use core::arch::{asm, global_asm};
 
@@ -125,8 +125,10 @@ extern "C" {
 const MSTATUS_MPP_M: usize = 0b11 << 11;
 const MSTATUS_MPIE: usize = 1 << 7;
 const MIE_MTIE: usize = 1 << 7;
+const MIE_MEIE: usize = 1 << 11;
 
 const CAUSE_TIMER: usize = (1 << (usize::BITS - 1)) | 7;
+const CAUSE_EXTERNAL: usize = (1 << (usize::BITS - 1)) | 11;
 const CAUSE_ECALL_M: usize = 11;
 
 /// Build the first frame of a task at the top of its stack.
@@ -159,7 +161,7 @@ pub unsafe fn start(first: *mut Frame) -> ! {
         "csrw mtvec, {vec}",
         "csrw mie, {mie}",
         vec = in(reg) trap_entry as *const () as usize,
-        mie = in(reg) MIE_MTIE,
+        mie = in(reg) MIE_MTIE | MIE_MEIE,
     );
     resume(first)
 }
@@ -184,20 +186,28 @@ extern "C" fn kernel_fault() -> ! {
 unsafe extern "C" fn handle_trap(frame: *mut Frame) -> *mut Frame {
     let (cause, tval) = cause_and_value();
     let why = match cause {
-        CAUSE_TIMER if timer::ack() => Entered::Tick,
-        CAUSE_TIMER => return frame,
+        CAUSE_TIMER => {
+            timer::ack();
+            Entered::Tick
+        }
+        CAUSE_EXTERNAL => {
+            let Some(line) = irq::claim() else { return frame };
+            let next = kernel_entry(frame, Entered::Interrupt(line));
+            irq::complete(line);
+            return next;
+        }
         CAUSE_ECALL_M => {
             (*frame).mepc += 4; // resume after the ecall
-            Entered::Syscall { number: (*frame).a[7], args: [(*frame).a[0], (*frame).a[1]] }
+            Entered::Syscall { number: (*frame).a[7], args: [(*frame).a[0], (*frame).a[1], (*frame).a[2]] }
         }
         _ => panic!("trap: mcause={cause:#x} mepc={:#x} mtval={tval:#x}", (*frame).mepc),
     };
     kernel_entry(frame, why)
 }
 
-pub fn syscall(number: usize, [mut a, mut b]: [usize; 2]) -> [usize; 2] {
+pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
     // SAFETY: the trap handler preserves every register but the results.
-    unsafe { asm!("ecall", in("a7") number, inout("a0") a, inout("a1") b) };
+    unsafe { asm!("ecall", in("a7") number, inout("a0") a, inout("a1") b, in("a2") c) };
     [a, b]
 }
 

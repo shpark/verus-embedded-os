@@ -39,4 +39,9 @@ look for concise markers on UART:
   4. `task:high wake`
   5. `m1: pass`, followed by QEMU finisher exit `0`
 
+## Input
+
+A scenario can hold a `dialogue`: a list of `[pattern, text]`. Each text is sent to
+the guest's console once the output since the previous text matches the pattern.
+
 `scripts/check.sh` runs every default scenario on each supported target.

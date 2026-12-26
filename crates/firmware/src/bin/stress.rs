@@ -6,7 +6,7 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
-use firmware::sync::{Mutex, Queue, Semaphore};
+use firmware::sync::{Error, Mutex, Queue, Semaphore};
 use firmware::{board, println, tasks};
 
 const WORKERS: usize = 5;
@@ -22,6 +22,7 @@ static INSIDE: AtomicU32 = AtomicU32::new(0);
 static NEXT_WORKER: AtomicUsize = AtomicUsize::new(0);
 static SENT: AtomicUsize = AtomicUsize::new(0);
 static RECEIVED: AtomicUsize = AtomicUsize::new(0);
+static GAVE_UP: AtomicUsize = AtomicUsize::new(0);
 
 firmware::app!(
     tasks: [(1, worker), (2, worker), (2, worker), (3, worker), (4, worker), (5, supervisor), (1, spinner)],
@@ -32,6 +33,21 @@ firmware::app!(
 /// Correct only because the kernel protects the callers.
 fn add(counter: &AtomicUsize, n: usize) {
     counter.store(counter.load(Relaxed) + n, Relaxed);
+}
+
+/// Repeat a call with random short limits until it succeeds.
+fn persist<T>(random: &mut Random, mut call: impl FnMut(u32) -> Result<T, Error>) -> T {
+    loop {
+        match call(random.below(3)) {
+            Ok(value) => return value,
+            Err(Error::TimedOut) => {
+                let _guard = COUNT.lock().unwrap();
+                add(&GAVE_UP, 1);
+            }
+            Err(Error::Refused) => panic!("call refused"),
+        }
+        tasks::sleep(1); // let less urgent tasks supply what is missing
+    }
 }
 
 struct Random(u32);
@@ -72,15 +88,15 @@ extern "C" fn worker() -> ! {
             add(&SENT, token);
             drop(count);
             drop(outer);
-            TOKENS.send(token).unwrap();
+            persist(&mut random, |ticks| TOKENS.send_within(token, ticks));
         }
         random.pause();
-        let token = TOKENS.receive().unwrap();
+        let token = persist(&mut random, |ticks| TOKENS.receive_within(ticks));
         {
             let _guard = COUNT.lock().unwrap();
             add(&RECEIVED, token);
         }
-        PERMITS.take().unwrap();
+        persist(&mut random, |ticks| PERMITS.take_within(ticks));
         {
             let _guard = COUNT.lock().unwrap();
             INSIDE.store(INSIDE.load(Relaxed) + 1, Relaxed);
@@ -106,7 +122,7 @@ extern "C" fn supervisor() -> ! {
     assert_eq!(*COUNT.lock().unwrap(), WORKERS * ROUNDS);
     assert_eq!(*OUTER.lock().unwrap(), WORKERS * ROUNDS);
     assert_eq!(SENT.load(Relaxed), RECEIVED.load(Relaxed), "messages lost");
-    println!("stress: pass ({} rounds, {} ticks)", WORKERS * ROUNDS, tasks::ticks());
+    println!("stress: pass ({} rounds, {} timeouts, {} ticks)", WORKERS * ROUNDS, GAVE_UP.load(Relaxed), tasks::ticks());
     board::exit(0)
 }
 

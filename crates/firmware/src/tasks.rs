@@ -1,7 +1,8 @@
 //! Glue between the architecture layer and the verified kernel: task stacks,
 //! saved contexts, and system calls.
 use crate::arch::{self, Frame};
-use crate::sync::Refused;
+use crate::board::irq;
+use crate::sync::{Error, Queue, Semaphore};
 use crate::App;
 use core::cell::UnsafeCell;
 use core::ptr::null_mut;
@@ -26,6 +27,14 @@ pub(crate) const SYS_RECEIVE: usize = 7;
 
 pub type Entry = extern "C" fn() -> !;
 
+/// Runs inside the kernel, with interrupts masked and on the kernel's stack. It
+/// must be short, must make its device withdraw the interrupt, and must use
+/// kernel objects only through [`Interrupt`]: a system call from here is a fault.
+pub type Handler = fn(&mut Interrupt);
+
+/// As a limit: wait for as long as it takes.
+pub const FOREVER: u32 = u32::MAX;
+
 #[repr(C, align(16))]
 struct Stack([u8; STACK_SIZE]);
 
@@ -34,6 +43,7 @@ struct Table {
     /// The task is inside a system call whose result it has not received yet.
     awaits_result: [bool; MAX_TASKS],
     current: usize,
+    interrupts: &'static [(usize, Handler)],
     kernel: Option<Kernel>,
 }
 
@@ -48,6 +58,7 @@ static TABLE: KernelCell<Table> = KernelCell(UnsafeCell::new(Table {
     frames: [null_mut(); MAX_TASKS],
     awaits_result: [false; MAX_TASKS],
     current: IDLE,
+    interrupts: &[],
     kernel: None,
 }));
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -106,6 +117,10 @@ pub(crate) unsafe fn run(app: &App) -> ! {
         let id = kernel.add_task(priority).expect("too many tasks");
         table.frames[id.index] = new_frame(id.index, entry);
     }
+    for &(line, _) in app.interrupts {
+        irq::enable(line);
+    }
+    table.interrupts = app.interrupts;
     table.current = kernel.start().index;
     table.kernel = Some(kernel);
     // `table` must not be used past this point: trap handlers take over.
@@ -115,7 +130,35 @@ pub(crate) unsafe fn run(app: &App) -> ! {
 
 pub enum Entered {
     Tick,
-    Syscall { number: usize, args: [usize; 2] },
+    /// A device interrupt, by line. The caller completes it afterwards.
+    Interrupt(usize),
+    Syscall { number: usize, args: [usize; 3] },
+}
+
+/// What an interrupt handler may do with kernel objects. It never waits. A
+/// task that it wakes runs once all handlers are done, if it is urgent enough.
+pub struct Interrupt<'a> {
+    kernel: &'a mut Kernel,
+    next: TaskId,
+}
+
+impl Interrupt<'_> {
+    fn step(&mut self, event: Event) -> Result<(), Error> {
+        if !self.kernel.accepts(event) {
+            return Err(Error::Refused);
+        }
+        self.next = self.kernel.step(event);
+        Ok(())
+    }
+
+    pub fn give(&mut self, semaphore: &Semaphore) -> Result<(), Error> {
+        self.step(Event::Signal(semaphore.0))
+    }
+
+    /// Append a message. Refused if the queue is full; the message is then lost.
+    pub fn send(&mut self, queue: &Queue, message: usize) -> Result<(), Error> {
+        self.step(Event::Post(queue.0, message))
+    }
 }
 
 /// Handle one kernel entry: save the interrupted task's context and return
@@ -126,44 +169,58 @@ pub enum Entered {
 pub unsafe fn kernel_entry(frame: *mut Frame, why: Entered) -> *mut Frame {
     let table = &mut *TABLE.0.get();
     check_stack(table.current, frame);
-    let event = match why {
-        Entered::Tick => {
-            TICKS.store(TICKS.load(Relaxed).wrapping_add(1), Relaxed);
-            Event::Tick
-        }
-        Entered::Syscall { number, args: [a, b] } => {
-            table.awaits_result[table.current] = number > SYS_SLEEP;
-            match number {
-                SYS_YIELD => Event::Yield,
-                SYS_SLEEP => Event::Sleep(a.min(u32::MAX as usize) as u32),
-                SYS_SEM_TAKE => Event::SemTake(a),
-                SYS_SEM_GIVE => Event::SemGive(a),
-                SYS_LOCK => Event::Lock(a),
-                SYS_UNLOCK => Event::Unlock(a),
-                SYS_SEND => Event::Send(a, b),
-                SYS_RECEIVE => Event::Receive(a),
-                _ => panic!("unknown system call {number}"),
-            }
-        }
-    };
     table.frames[table.current] = frame;
     let kernel = table.kernel.as_mut().expect("kernel not started");
-    let id: TaskId = kernel.step(event);
+    let id = match why {
+        Entered::Tick => {
+            TICKS.store(TICKS.load(Relaxed).wrapping_add(1), Relaxed);
+            kernel.step(Event::Tick)
+        }
+        Entered::Interrupt(line) => {
+            // Of the running task, and unchanged if the handler wakes nobody.
+            let mut interrupt = Interrupt { kernel, next: TaskId { index: table.current } };
+            for (_, handler) in table.interrupts.iter().filter(|(l, _)| *l == line) {
+                handler(&mut interrupt);
+            }
+            interrupt.next
+        }
+        Entered::Syscall { number, args: [a, b, limit] } => {
+            table.awaits_result[table.current] = number > SYS_SLEEP;
+            let limit = if limit == FOREVER as usize { None } else { Some(limit as u32) };
+            kernel.step(match number {
+                SYS_YIELD => Event::Yield,
+                SYS_SLEEP => Event::Sleep(a.min(u32::MAX as usize) as u32),
+                SYS_SEM_TAKE => Event::SemTake(a, limit),
+                SYS_SEM_GIVE => Event::SemGive(a),
+                SYS_LOCK => Event::Lock(a, limit),
+                SYS_UNLOCK => Event::Unlock(a),
+                SYS_SEND => Event::Send(a, b, limit),
+                SYS_RECEIVE => Event::Receive(a, limit),
+                _ => panic!("unknown system call {number}"),
+            })
+        }
+    };
     let next = table.frames[id.index];
     // A task that blocked gets its result only when it runs again: only then is it final.
     if core::mem::take(&mut table.awaits_result[id.index]) {
         let (status, message) = kernel.result(id);
-        arch::set_result(next, [(status != Status::Done) as usize, message]);
+        let code = match status {
+            Status::Done => 0,
+            Status::Refused => 1,
+            Status::TimedOut => 2,
+        };
+        arch::set_result(next, [code, message]);
     }
     table.current = id.index;
     next
 }
 
 /// Make a system call on a kernel object.
-pub(crate) fn call(number: usize, a: usize, b: usize) -> Result<usize, Refused> {
-    match arch::syscall(number, [a, b]) {
+pub(crate) fn call(number: usize, a: usize, b: usize, limit: u32) -> Result<usize, Error> {
+    match arch::syscall(number, [a, b, limit as usize]) {
         [0, message] => Ok(message),
-        _ => Err(Refused),
+        [1, _] => Err(Error::Refused),
+        _ => Err(Error::TimedOut),
     }
 }
 
@@ -174,11 +231,11 @@ pub fn ticks() -> u32 {
 
 /// Give up the CPU to a ready task of the same priority, if there is one.
 pub fn yield_now() {
-    arch::syscall(SYS_YIELD, [0, 0]);
+    arch::syscall(SYS_YIELD, [0, 0, 0]);
 }
 
 /// Sleep until the `ticks`th timer tick from now. The first tick may come at
 /// any moment, so the delay lies between `ticks - 1` and `ticks` periods.
 pub fn sleep(ticks: u32) {
-    arch::syscall(SYS_SLEEP, [ticks as usize, 0]);
+    arch::syscall(SYS_SLEEP, [ticks as usize, 0, 0]);
 }

@@ -138,5 +138,58 @@
       "PANIC: .*",
       "stack overflow in task 2"
     ]
+  },
+  {
+    "name": "timeout",
+    "image": "timeout",
+    "description": "Calls with a limit give up on time and without effect.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "PANIC:"
+    ],
+    "ordered_patterns": [
+      "timeout: semaphore ok",
+      "timeout: queue ok",
+      "timeout: woken before the limit",
+      "timeout: mutex ok",
+      "timeout: boost ended",
+      "timeout: pass"
+    ]
+  },
+  {
+    "name": "interrupt",
+    "image": "interrupt",
+    "description": "An interrupt handler passes received bytes to a task.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "PANIC:"
+    ],
+    "ordered_patterns": [
+      "interrupt: listening",
+      "interrupt: got hello",
+      "interrupt: 1 lines",
+      "interrupt: got again",
+      "interrupt: 2 lines",
+      "interrupt: got quit",
+      "interrupt: pass"
+    ],
+    "dialogue": [
+      [
+        "listening",
+        "hello\n"
+      ],
+      [
+        "1 lines",
+        "again\n"
+      ],
+      [
+        "2 lines",
+        "quit\n"
+      ]
+    ]
   }
 ]

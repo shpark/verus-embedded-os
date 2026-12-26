@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -39,6 +40,8 @@ class Scenario:
     enabled_by_default: bool = True
     expected_exit: int = 0
     timeout: int = 10
+    # [pattern, text]: once the output since the last text matches, send the text.
+    dialogue: list[list[str]] = field(default_factory=list)
     must_contain: list[str] = field(default_factory=list)
     must_not_contain: list[str] = field(default_factory=list)
     ordered_patterns: list[str] = field(default_factory=list)
@@ -54,6 +57,7 @@ class Scenario:
             enabled_by_default=bool(data.get("enabled_by_default", True)),
             expected_exit=int(data.get("expected_exit", 0)),
             timeout=int(data.get("timeout", 10)),
+            dialogue=list(data.get("dialogue", [])),
             must_contain=list(data.get("must_contain", [])),
             must_not_contain=list(data.get("must_not_contain", [])),
             ordered_patterns=list(data.get("ordered_patterns", [])),
@@ -118,29 +122,38 @@ def run_scenario(
     timeout = timeout_override if timeout_override is not None else scenario.timeout
     env = os.environ.copy()
     env["QEMU_TIMEOUT"] = str(timeout)
+    if scenario.dialogue:
+        env["QEMU_STDIN"] = "1"
 
     start = time.monotonic()
-    try:
-        proc = subprocess.run(
-            [str(runner), str(elf)],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            env=env,
-            # Safety net slightly above QEMU_TIMEOUT in case runner hangs.
-            timeout=timeout + 5,
-        )
-        exit_code = proc.returncode
-        output = proc.stdout + proc.stderr
-    except subprocess.TimeoutExpired as exc:
+    # The output goes through one pipe, so its order is that of the guest.
+    proc = subprocess.Popen(
+        [str(runner), str(elf)],
+        stdin=subprocess.PIPE if scenario.dialogue else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=env,
+    )
+    # Safety net slightly above QEMU_TIMEOUT in case the runner hangs.
+    watchdog = threading.Timer(timeout + 5, proc.kill)
+    watchdog.start()
+    raw, seen, todo = b"", 0, list(scenario.dialogue)
+    while chunk := os.read(proc.stdout.fileno(), 65536):
+        raw += chunk
+        while todo and (m := re.search(todo[0][0].encode(), raw[seen:])):
+            seen += m.end()
+            try:
+                os.write(proc.stdin.fileno(), todo.pop(0)[1].encode())
+            except BrokenPipeError:
+                todo.clear()  # the guest is gone; the checks below say why
+    exit_code = proc.wait()
+    watchdog.cancel()
+    proc.stdout.close()
+    if proc.stdin:
+        proc.stdin.close()
+    if exit_code < 0:
         exit_code = 124
-        out_b = exc.stdout or b""
-        err_b = exc.stderr or b""
-        if isinstance(out_b, bytes):
-            out_b = out_b.decode("utf-8", errors="replace")
-        if isinstance(err_b, bytes):
-            err_b = err_b.decode("utf-8", errors="replace")
-        output = out_b + err_b
+    output = raw.decode("utf-8", errors="replace")
     elapsed = time.monotonic() - start
 
     effective = Scenario(
@@ -241,10 +254,22 @@ def run_self_test() -> int:
             ),
         ]
 
+        echo = Scenario(
+            name="self-dialogue",
+            timeout=2,
+            dialogue=[["ready", "a\n"], ["got a", "b\n"]],
+            ordered_patterns=["got a", "got b"],
+        )
+        talk = "echo ready; read x; echo got $x; read -t 0.2 y && echo got $y"
+        jobs = [(preempt, *case) for case in cases] + [
+            (echo, "dialogue is sent on cue", talk, True, ""),
+            (echo, "missing cue sends nothing", talk.replace("got $x", "lost"), False, "'got a'"),
+        ]
+
         all_ok = True
-        for idx, (label, body, expect_pass, expect_err) in enumerate(cases):
+        for idx, (scenario, label, body, expect_pass, expect_err) in enumerate(jobs):
             runner = make_runner(f"runner_{idx}.sh", body)
-            ok, _, _, _, failures = run_scenario(preempt, fake_elf, runner)
+            ok, _, _, _, failures = run_scenario(scenario, fake_elf, runner)
             err_text = "; ".join(failures)
             passed = (ok == expect_pass) and (expect_pass or expect_err in err_text)
             status = "PASS" if passed else "FAIL"

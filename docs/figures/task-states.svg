@@ -1,6 +1,6 @@
-<svg width="585" height="147" style="color:#000;--figure-bg:#fff" class="dia" viewBox="8 -2 585 147" role="img" aria-labelledby="task-states-t task-states-d" xmlns="http://www.w3.org/2000/svg">
+<svg width="585" height="165" style="color:#000;--figure-bg:#fff" class="dia" viewBox="8 -2 585 165" role="img" aria-labelledby="task-states-t task-states-d" xmlns="http://www.w3.org/2000/svg">
 <title id="task-states-t">States of a task</title>
-<desc id="task-states-d">Three states: ready, sleeping and blocked. The scheduler runs the best ready task. sleep(n) moves the running task to sleeping, the n-th tick moves it back. A call on an unavailable object moves it to blocked, and a hand-over by another task moves it back.</desc>
+<desc id="task-states-d">Three states: ready, sleeping and blocked. The scheduler runs the best ready task. sleep(n) moves the running task to sleeping, the n-th tick moves it back. A call on an unavailable object moves it to blocked, and a hand-over by another task or an interrupt handler, or the end of its time limit, moves it back.</desc>
 <style>
 .dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
 .dia .name { font-weight: 600; }                       /* names of blocks and states */
@@ -24,7 +24,7 @@
 .dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
 .dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
 </style>
-<rect x="8" y="-2" width="585" height="147" fill="#fff"/>
+<rect x="8" y="-2" width="585" height="165" fill="#fff"/>
 <circle class="wave" cx="300" cy="70" r="44"/>
 <text class="name" x="300" y="67" text-anchor="middle">READY</text>
 <text class="small" x="300" y="84" text-anchor="middle">(one runs)</text>
@@ -44,4 +44,5 @@
 <text x="180" y="132" text-anchor="middle">n-th tick</text>
 <text x="420" y="18" text-anchor="middle">object unavailable</text>
 <text x="420" y="132" text-anchor="middle">handed over</text>
+<text x="420" y="150" text-anchor="middle">or time limit</text>
 </svg>

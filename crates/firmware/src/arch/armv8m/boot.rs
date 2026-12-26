@@ -17,8 +17,8 @@ vectors:
     .word fault_entry
     .endr
     .word systick_entry
-    .rept 128                   @ external interrupts, all disabled
-    .word fault_entry
+    .rept 128
+    .word irq_entry
     .endr
 
     .section .text.init, "ax", %progbits

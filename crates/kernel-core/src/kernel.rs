@@ -24,6 +24,10 @@ pub const MAX_MUTEXES: usize = 8;
 
 pub const MAX_QUEUES: usize = 4;
 
+/// How many ticks a call may wait. The first tick may come at any moment.
+/// Zero means not to wait at all, and `None` to wait for as long as it takes.
+pub type Limit = Option<u32>;
+
 /// Why the kernel was entered. Objects are named by index.
 #[derive(Clone, Copy)]
 pub enum Event {
@@ -34,17 +38,21 @@ pub enum Event {
     /// Sleep for this many ticks. Zero, or any sleep by the idle task, is a yield.
     Sleep(u32),
     /// Take a unit from a semaphore; block while there is none.
-    SemTake(usize),
+    SemTake(usize, Limit),
     /// Give a unit to a semaphore.
     SemGive(usize),
     /// Acquire a mutex; block while another task holds it.
-    Lock(usize),
+    Lock(usize, Limit),
     /// Release a mutex held by the caller.
     Unlock(usize),
     /// Append a message to a queue; block while it is full.
-    Send(usize, usize),
+    Send(usize, usize, Limit),
     /// Take the oldest message from a queue; block while it is empty.
-    Receive(usize),
+    Receive(usize, Limit),
+    /// An interrupt handler gives a unit to a semaphore. Dropped unless `accepts`.
+    Signal(usize),
+    /// An interrupt handler appends a message to a queue. Dropped unless `accepts`.
+    Post(usize, usize),
 }
 
 /// What a blocked task waits for.
@@ -66,6 +74,8 @@ pub enum Status {
     /// No such object, called from the idle task, semaphore overflow, a mutex
     /// that the caller already holds, or an unlock by a task that does not.
     Refused,
+    /// The limit passed first. The call had no effect.
+    TimedOut,
 }
 
 /// Abstract kernel state. Sequences by task have `MAX_TASKS` entries.
@@ -76,6 +86,8 @@ pub ghost struct State {
     pub wait: Seq<Wait>,
     /// The blocked tasks, longest wait first.
     pub blocked: Seq<int>,
+    /// Ticks after which a blocked task gives up.
+    pub limit: Seq<Limit>,
     /// The message a task is sending, or has received.
     pub message: Seq<usize>,
     pub status: Seq<Status>,
@@ -157,6 +169,7 @@ impl State {
         &&& self.wait.len() == MAX_TASKS
         &&& self.message.len() == MAX_TASKS
         &&& self.status.len() == MAX_TASKS
+        &&& self.limit.len() == MAX_TASKS
         &&& self.base[IDLE as int] == 0
         &&& forall|t: int| 0 < t < self.tasks() ==> 0 < #[trigger] self.base[t] < NUM_PRIORITIES
         // A task waits for an object iff the scheduler has it blocked and it is in the list.
@@ -164,6 +177,8 @@ impl State {
         &&& forall|t: int| self.tasks() <= t < MAX_TASKS ==> #[trigger] self.wait[t] == Wait::Nothing
         // What a task waits for is handed to it later, so its call is not refused.
         &&& forall|t: int| 0 <= t < MAX_TASKS && #[trigger] self.wait[t] != Wait::Nothing ==> self.status[t] == Status::Done
+        // Only a blocked task has a limit, and it has not passed.
+        &&& forall|t: int| 0 <= t < MAX_TASKS ==> (#[trigger] self.limit[t] matches Some(n) ==> n > 0 && self.wait[t] != Wait::Nothing)
         &&& self.blocked.no_duplicates()
         &&& forall|k: int| 0 <= k < self.blocked.len() ==> 0 <= #[trigger] self.blocked[k] < MAX_TASKS
         &&& forall|t: int| 0 <= t < MAX_TASKS ==> (#[trigger] self.blocked.contains(t) <==> self.wait[t] != Wait::Nothing)
@@ -216,7 +231,7 @@ impl State {
     }
 
     /// The running task blocks. `message` is what it sends, if it does.
-    pub open spec fn block(self, on: Wait, message: usize) -> State {
+    pub open spec fn block(self, on: Wait, message: usize, limit: Limit) -> State {
         let c = self.current();
         State {
             sched: self.sched.suspended(-1),
@@ -224,6 +239,7 @@ impl State {
             blocked: self.blocked.push(c),
             message: self.message.update(c, message),
             status: self.status.update(c, Status::Done),
+            limit: self.limit.update(c, limit),
             ..self
         }
     }
@@ -235,8 +251,34 @@ impl State {
             sched: self.sched.unblocked(t),
             wait: self.wait.update(t, Wait::Nothing),
             blocked: self.blocked.remove(k),
+            limit: self.limit.update(t, None),
             ..self
         }
+    }
+
+    /// Count the limits of the tasks below `n` down by one tick. Those whose
+    /// limit passes become ready, in index order.
+    pub open spec fn expired(self, n: int) -> State
+        decreases n,
+    {
+        if n <= 0 {
+            self
+        } else {
+            let s = self.expired(n - 1);
+            let t = n - 1;
+            match s.limit[t] {
+                None => s,
+                Some(left) => if left == 1 {
+                    s.wake(s.blocked.index_of(t)).set_status(t, Status::TimedOut)
+                } else {
+                    State { limit: s.limit.update(t, Some((left - 1) as u32)), ..s }
+                },
+            }
+        }
+    }
+
+    pub open spec fn set_status(self, t: int, status: Status) -> State {
+        State { status: self.status.update(t, status), ..self }
     }
 
     pub open spec fn set_message(self, t: int, message: usize) -> State {
@@ -254,7 +296,59 @@ impl State {
 
 // ---- Transition relation ---------------------------------------------------
 
-pub open spec fn sem_take(pre: State, i: usize, post: State) -> bool {
+/// What the running task asked for is unavailable.
+pub open spec fn wait_for(pre: State, on: Wait, message: usize, limit: Limit, post: State) -> bool {
+    post == if limit == Some(0u32) {
+        pre.finish(Status::TimedOut)
+    } else {
+        pre.block(on, message, limit)
+    }
+}
+
+/// Timed-out tasks become ready first, then those whose sleep ends, and the
+/// running task goes behind them all.
+pub open spec fn tick(pre: State, post: State) -> bool {
+    let s = pre.expired(MAX_TASKS as int);
+    post == (State { sched: s.sched.ticked(), ..s })
+}
+
+/// The semaphore can count one more unit, or the queue has room. Only what an
+/// interrupt handler does can fail to be accepted.
+pub open spec fn accepts(s: State, event: Event) -> bool {
+    match event {
+        Event::Signal(i) => i < MAX_SEMAPHORES && s.semaphores[i as int] < u32::MAX,
+        Event::Post(q, _) => q < MAX_QUEUES && s.queues[q as int].len() < QUEUE_CAPACITY,
+        _ => true,
+    }
+}
+
+/// A given unit goes straight to a waiter if there is one.
+pub open spec fn signal(pre: State, i: usize, post: State) -> bool {
+    if !accepts(pre, Event::Signal(i)) {
+        post == pre
+    } else if pre.has_waiter(Wait::Semaphore(i)) {
+        exists|k: int| #[trigger] pre.is_next_waiter(Wait::Semaphore(i), k) && post == pre.wake(k)
+    } else {
+        post == (State {
+            semaphores: pre.semaphores.update(i as int, (pre.semaphores[i as int] + 1) as u32),
+            ..pre
+        })
+    }
+}
+
+/// A message goes straight to a waiting receiver if there is one.
+pub open spec fn post_message(pre: State, q: usize, message: usize, post: State) -> bool {
+    if !accepts(pre, Event::Post(q, message)) {
+        post == pre
+    } else if pre.has_waiter(Wait::Message(q)) {
+        exists|k: int| #[trigger]
+            pre.is_next_waiter(Wait::Message(q), k) && post == pre.wake(k).set_message(pre.blocked[k], message)
+    } else {
+        post == pre.set_queue(q as int, pre.queues[q as int].push(message))
+    }
+}
+
+pub open spec fn sem_take(pre: State, i: usize, limit: Limit, post: State) -> bool {
     if i >= MAX_SEMAPHORES || pre.current() == IDLE {
         post == pre.finish(Status::Refused)
     } else if pre.semaphores[i as int] > 0 {
@@ -263,34 +357,26 @@ pub open spec fn sem_take(pre: State, i: usize, post: State) -> bool {
             ..pre
         }).finish(Status::Done)
     } else {
-        post == pre.block(Wait::Semaphore(i), 0)
+        wait_for(pre, Wait::Semaphore(i), 0, limit, post)
     }
 }
 
-/// A given unit goes straight to a waiter if there is one.
 pub open spec fn sem_give(pre: State, i: usize, post: State) -> bool {
-    if i >= MAX_SEMAPHORES || pre.current() == IDLE {
-        post == pre.finish(Status::Refused)
-    } else if pre.has_waiter(Wait::Semaphore(i)) {
-        exists|k: int| #[trigger] pre.is_next_waiter(Wait::Semaphore(i), k) && post == pre.wake(k).finish(Status::Done)
-    } else if pre.semaphores[i as int] == u32::MAX {
+    if pre.current() == IDLE || !accepts(pre, Event::Signal(i)) {
         post == pre.finish(Status::Refused)
     } else {
-        post == (State {
-            semaphores: pre.semaphores.update(i as int, (pre.semaphores[i as int] + 1) as u32),
-            ..pre
-        }).finish(Status::Done)
+        exists|mid: State| #[trigger] signal(pre, i, mid) && post == mid.finish(Status::Done)
     }
 }
 
-pub open spec fn lock(pre: State, m: usize, post: State) -> bool {
+pub open spec fn lock(pre: State, m: usize, limit: Limit, post: State) -> bool {
     let c = pre.current();
     if m >= MAX_MUTEXES || c == IDLE || pre.owners[m as int] == Some(c as usize) {
         post == pre.finish(Status::Refused)
     } else if pre.owners[m as int] is None {
         post == pre.set_owner(m as int, Some(c as usize)).finish(Status::Done)
     } else {
-        post == pre.block(Wait::Mutex(m), 0)
+        wait_for(pre, Wait::Mutex(m), 0, limit, post)
     }
 }
 
@@ -309,28 +395,22 @@ pub open spec fn unlock(pre: State, m: usize, post: State) -> bool {
     }
 }
 
-/// A message goes straight to a waiting receiver if there is one.
-pub open spec fn send(pre: State, q: usize, message: usize, post: State) -> bool {
+pub open spec fn send(pre: State, q: usize, message: usize, limit: Limit, post: State) -> bool {
     if q >= MAX_QUEUES || pre.current() == IDLE {
         post == pre.finish(Status::Refused)
-    } else if pre.has_waiter(Wait::Message(q)) {
-        exists|k: int| #[trigger]
-            pre.is_next_waiter(Wait::Message(q), k) && post == pre.wake(k).set_message(pre.blocked[k], message).finish(
-                Status::Done,
-            )
     } else if pre.queues[q as int].len() < QUEUE_CAPACITY {
-        post == pre.set_queue(q as int, pre.queues[q as int].push(message)).finish(Status::Done)
+        exists|mid: State| #[trigger] post_message(pre, q, message, mid) && post == mid.finish(Status::Done)
     } else {
-        post == pre.block(Wait::Room(q), message)
+        wait_for(pre, Wait::Room(q), message, limit, post)
     }
 }
 
 /// Taking a message from a full queue lets a waiting sender append its own.
-pub open spec fn receive(pre: State, q: usize, post: State) -> bool {
+pub open spec fn receive(pre: State, q: usize, limit: Limit, post: State) -> bool {
     if q >= MAX_QUEUES || pre.current() == IDLE {
         post == pre.finish(Status::Refused)
     } else if pre.queues[q as int].len() == 0 {
-        post == pre.block(Wait::Message(q), 0)
+        wait_for(pre, Wait::Message(q), 0, limit, post)
     } else {
         let messages = pre.queues[q as int];
         let rest = messages.subrange(1, messages.len() as int);
@@ -349,19 +429,21 @@ pub open spec fn receive(pre: State, q: usize, post: State) -> bool {
 /// What an event does, before priorities and the running task are updated.
 pub open spec fn effect(pre: State, event: Event, post: State) -> bool {
     match event {
-        Event::Tick => post == (State { sched: pre.sched.ticked(), ..pre }),
+        Event::Tick => tick(pre, post),
         Event::Yield => post == (State { sched: pre.sched.yielded(), ..pre }),
         Event::Sleep(n) => if n > 0 && pre.current() != IDLE {
             post == (State { sched: pre.sched.suspended(n as int), ..pre })
         } else {
             post == (State { sched: pre.sched.yielded(), ..pre })
         },
-        Event::SemTake(i) => sem_take(pre, i, post),
+        Event::SemTake(i, limit) => sem_take(pre, i, limit, post),
         Event::SemGive(i) => sem_give(pre, i, post),
-        Event::Lock(m) => lock(pre, m, post),
+        Event::Lock(m, limit) => lock(pre, m, limit, post),
         Event::Unlock(m) => unlock(pre, m, post),
-        Event::Send(q, message) => send(pre, q, message, post),
-        Event::Receive(q) => receive(pre, q, post),
+        Event::Send(q, message, limit) => send(pre, q, message, limit, post),
+        Event::Receive(q, limit) => receive(pre, q, limit, post),
+        Event::Signal(i) => signal(pre, i, post),
+        Event::Post(q, message) => post_message(pre, q, message, post),
     }
 }
 
@@ -450,6 +532,139 @@ pub proof fn sleep_is_exact(pre: State, event: Event, post: State, t: int)
     assert forall|k: int| 0 <= k < pre.blocked.len() implies #[trigger] pre.blocked[k] != t by {
         assert(pre.blocked.contains(pre.blocked[k]));
     }
+    lemma_expired(pre, MAX_TASKS as int);
+}
+
+/// A wait with a limit of `n` ticks ends on exactly the `n`th tick, unless the
+/// task gets what it waits for earlier. The two cases differ in `status`. A
+/// wait without a limit never times out.
+pub proof fn timeout_is_exact(pre: State, event: Event, post: State, t: int)
+    requires
+        pre.wf(),
+        next(pre, event, post),
+        0 <= t < pre.tasks(),
+        pre.wait[t] != Wait::Nothing,
+    ensures
+        ({
+            let waits_on = post.wait[t] == pre.wait[t];
+            let ready = post.wait[t] == Wait::Nothing && post.sched.sleep[t] == 0;
+            if event is Tick {
+                match pre.limit[t] {
+                    None => waits_on && post.limit[t] is None,
+                    Some(n) => if n == 1 {
+                        ready && post.status[t] == Status::TimedOut
+                    } else {
+                        waits_on && post.limit[t] == Some((n - 1) as u32)
+                    },
+                }
+            } else {
+                ||| waits_on && post.limit[t] == pre.limit[t]
+                ||| ready && post.status[t] == Status::Done
+            }
+        }),
+{
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    if event is Tick {
+        lemma_expired(pre, MAX_TASKS as int);
+    } else {
+        assert(pre.sched.sleep[t] == -1);
+        assert(t != pre.current());
+    }
+}
+
+/// A tick moves no units, mutexes or messages: a call that times out has no effect.
+pub proof fn timeout_has_no_effect(pre: State, post: State)
+    requires
+        pre.wf(),
+        next(pre, Event::Tick, post),
+    ensures
+        post.semaphores == pre.semaphores,
+        post.owners == pre.owners,
+        post.queues == pre.queues,
+{
+    lemma_expired(pre, MAX_TASKS as int);
+}
+
+/// An interrupt handler's event does not disturb the task it interrupts, not
+/// even the idle task: it stays ready, keeps its place among the ready tasks,
+/// and what its last call returned does not change.
+pub proof fn interrupt_is_transparent(pre: State, event: Event, post: State)
+    requires
+        pre.wf(),
+        next(pre, event, post),
+        event is Signal || event is Post,
+    ensures
+        ({
+            let c = pre.current();
+            &&& post.sched.sleep[c] == 0
+            &&& pre.sched.queue.is_prefix_of(post.sched.queue)
+            &&& post.wait[c] == Wait::Nothing
+            &&& post.status[c] == pre.status[c]
+            &&& post.message[c] == pre.message[c]
+        }),
+{
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    let c = pre.current();
+    assert(pre.wait[c] == Wait::Nothing);
+    assert forall|k: int| 0 <= k < pre.blocked.len() implies #[trigger] pre.blocked[k] != c by {
+        assert(pre.blocked.contains(pre.blocked[k]));
+    }
+}
+
+/// What `expired` does, task by task.
+proof fn lemma_expired(s: State, n: int)
+    requires
+        s.ok(),
+        0 <= n <= MAX_TASKS,
+    ensures
+        ({
+            let r = s.expired(n);
+            &&& r == (State {
+                sched: sched::State { sleep: r.sched.sleep, queue: r.sched.queue, ..s.sched },
+                wait: r.wait,
+                blocked: r.blocked,
+                limit: r.limit,
+                status: r.status,
+                ..s
+            })
+            &&& r.sched.sleep.len() == s.sched.sleep.len()
+            &&& r.wait.len() == MAX_TASKS
+            &&& r.status.len() == MAX_TASKS
+            &&& r.limit.len() == MAX_TASKS
+            &&& r.blocked.no_duplicates()
+            &&& forall|t: int| 0 <= t < MAX_TASKS ==> (#[trigger] r.blocked.contains(t) <==> r.wait[t] != Wait::Nothing)
+            &&& forall|t: int|
+                #![trigger r.wait[t]]
+                #![trigger r.limit[t]]
+                #![trigger r.status[t]]
+                #![trigger r.sched.sleep[t]]
+                0 <= t < MAX_TASKS ==> if t < n && s.limit[t] == Some(1u32) {
+                    &&& r.wait[t] == Wait::Nothing
+                    &&& r.limit[t] is None
+                    &&& r.status[t] == Status::TimedOut
+                    &&& r.sched.sleep[t] == 0
+                } else {
+                    &&& r.wait[t] == s.wait[t]
+                    &&& r.limit[t] == (if t < n && s.limit[t] is Some { Some((s.limit[t].unwrap() - 1) as u32) } else { s.limit[t] })
+                    &&& r.status[t] == s.status[t]
+                    &&& t < s.tasks() ==> r.sched.sleep[t] == s.sched.sleep[t]
+                }
+        }),
+    decreases n,
+{
+    if n > 0 {
+        lemma_expired(s, n - 1);
+        let r = s.expired(n - 1);
+        let t = n - 1;
+        assert(r.limit[t] == s.limit[t]);
+        if s.limit[t] == Some(1u32) {
+            assert(s.wait[t] != Wait::Nothing);
+            assert(t < s.tasks());
+            assert(r.wait[t] == s.wait[t]);
+            assert(r.blocked.contains(t));
+            sched::lemma_remove(r.blocked, r.blocked.index_of(t));
+        }
+    }
 }
 
 proof fn lemma_chain_in_range(s: State, w: int, n: nat)
@@ -516,6 +731,7 @@ pub struct Kernel {
     /// The first `blocked_len` entries are the blocked tasks, longest wait first.
     blocked: [usize; MAX_TASKS],
     blocked_len: usize,
+    limit: [Limit; MAX_TASKS],
     message: [usize; MAX_TASKS],
     status: [Status; MAX_TASKS],
     semaphores: [u32; MAX_SEMAPHORES],
@@ -530,6 +746,7 @@ impl Kernel {
             base: self.base@,
             wait: self.wait@,
             blocked: Seq::new(self.blocked_len as nat, |i: int| self.blocked@[i] as int),
+            limit: self.limit@,
             message: self.message@,
             status: self.status@,
             semaphores: self.semaphores@,
@@ -571,6 +788,7 @@ impl Kernel {
             wait: [Wait::Nothing; MAX_TASKS],
             blocked: [0; MAX_TASKS],
             blocked_len: 0,
+            limit: [None; MAX_TASKS],
             message: [0; MAX_TASKS],
             status: [Status::Done; MAX_TASKS],
             semaphores: [0; MAX_SEMAPHORES],
@@ -711,25 +929,31 @@ impl Kernel {
             r.index == final(self).view().current(),
     {
         match event {
-            Event::Tick => self.sched.tick(),
+            Event::Tick => self.tick(),
             Event::Yield => self.sched.yield_current(),
             Event::Sleep(n) => if n > 0 && self.sched.current() != IDLE {
                 self.sched.suspend_current(Some(n))
             } else {
                 self.sched.yield_current()
             },
-            Event::SemTake(i) => self.sem_take(i),
+            Event::SemTake(i, limit) => self.sem_take(i, limit),
             Event::SemGive(i) => self.sem_give(i),
-            Event::Lock(m) => self.lock(m),
+            Event::Lock(m, limit) => self.lock(m, limit),
             Event::Unlock(m) => self.unlock(m),
-            Event::Send(q, message) => self.send(q, message),
-            Event::Receive(q) => self.receive(q),
+            Event::Send(q, message, limit) => self.send(q, message, limit),
+            Event::Receive(q, limit) => self.receive(q, limit),
+            Event::Signal(i) => {
+                self.signal(i);
+            },
+            Event::Post(q, message) => {
+                self.post_message(q, message);
+            },
         }
         let ghost mid = self.view();
         proof {
             let pre = old(self).view();
             assert(effect(pre, event, mid));
-            if event is Tick || event is Yield || event is Sleep {
+            if event is Yield || event is Sleep {
                 assert forall|t: int| 0 <= t < MAX_TASKS implies #[trigger] wait_ok(mid, t) by {
                     assert(wait_ok(pre, t));
                 }
@@ -757,6 +981,20 @@ impl Kernel {
         (self.status[id.index], self.message[id.index])
     }
 
+    /// Whether `step` would carry out an interrupt handler's event, or drop it.
+    pub fn accepts(&self, event: Event) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == accepts(self.view(), event),
+    {
+        match event {
+            Event::Signal(i) => i < MAX_SEMAPHORES && self.semaphores[i] < u32::MAX,
+            Event::Post(q, _) => q < MAX_QUEUES && self.queues[q].len() < QUEUE_CAPACITY,
+            _ => true,
+        }
+    }
+
     // ---- Building blocks ----
 
     fn finish(&mut self, status: Status)
@@ -767,12 +1005,23 @@ impl Kernel {
             final(self).ok(),
             final(self).view() == old(self).view().finish(status),
     {
+        self.set_status(self.sched.current(), status);
+    }
+
+    fn set_status(&mut self, t: usize, status: Status)
+        requires
+            old(self).ok(),
+            t < MAX_TASKS,
+            old(self).view().wait[t as int] == Wait::Nothing,
+        ensures
+            final(self).ok(),
+            final(self).view() == old(self).view().set_status(t as int, status),
+    {
         let ghost pre = self.view();
-        let c = self.sched.current();
-        self.status[c] = status;
+        self.status[t] = status;
         proof {
             let s = self.view();
-            assert(s == pre.finish(status)) by {
+            assert(s == pre.set_status(t as int, status)) by {
                 assert(s.blocked =~= pre.blocked);
                 assert(s.queues =~= pre.queues);
             }
@@ -894,6 +1143,7 @@ impl Kernel {
         }
         self.sched.unblock(t);
         self.wait[t] = Wait::Nothing;
+        self.limit[t] = None;
         let ghost list = self.blocked@;
         let mut i = k;
         while i + 1 < self.blocked_len
@@ -905,6 +1155,7 @@ impl Kernel {
                 self.rep_ok(),
                 self.base@ == pre.base,
                 self.wait@ == pre.wait.update(t as int, Wait::Nothing),
+                self.limit@ == pre.limit.update(t as int, None),
                 self.message@ == pre.message,
                 self.status@ == pre.status,
                 self.semaphores@ == pre.semaphores,
@@ -932,8 +1183,8 @@ impl Kernel {
         t
     }
 
-    /// See `State::block`. `on` must be unavailable.
-    fn block(&mut self, on: Wait, message: usize)
+    /// See `wait_for`. `on` must be unavailable.
+    fn wait_for(&mut self, on: Wait, message: usize, limit: Limit)
         requires
             old(self).ok(),
             old(self).view().sched.wf(),
@@ -943,8 +1194,12 @@ impl Kernel {
                 old(self).view().current()),
         ensures
             final(self).ok(),
-            final(self).view() == old(self).view().block(on, message),
+            wait_for(old(self).view(), on, message, limit, final(self).view()),
     {
+        if let Some(0) = limit {
+            self.finish(Status::TimedOut);
+            return;
+        }
         let ghost pre = self.view();
         let c = self.sched.current();
         proof {
@@ -957,6 +1212,7 @@ impl Kernel {
         self.wait[c] = on;
         self.message[c] = message;
         self.status[c] = Status::Done;
+        self.limit[c] = limit;
         self.blocked[self.blocked_len] = c;
         self.blocked_len = self.blocked_len + 1;
         proof {
@@ -989,14 +1245,104 @@ impl Kernel {
         }
     }
 
-    // ---- System calls ----
+    // ---- Ticks and system calls ----
 
-    fn sem_take(&mut self, i: usize)
+    /// See `tick`.
+    fn tick(&mut self)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            sem_take(old(self).view(), i, final(self).view()),
+            tick(old(self).view(), final(self).view()),
+    {
+        let ghost pre = self.view();
+        let mut t = 0;
+        while t < MAX_TASKS
+            invariant
+                t <= MAX_TASKS,
+                pre.wf(),
+                self.ok(),
+                self.view() == pre.expired(t as int),
+            decreases MAX_TASKS - t,
+        {
+            let ghost s = self.view();
+            if let Some(left) = self.limit[t] {
+                proof {
+                    assert(s.limit[t as int] == Some(left));
+                    assert(s.blocked.contains(t as int));
+                }
+                if left == 1 {
+                    let k = self.position_of_blocked(t);
+                    self.wake(k);
+                    self.set_status(t, Status::TimedOut);
+                } else {
+                    self.limit[t] = Some(left - 1);
+                    proof {
+                        let now = self.view();
+                        assert(now.blocked =~= s.blocked);
+                        assert(now.queues =~= s.queues);
+                        assert forall|u: int| 0 <= u < MAX_TASKS implies #[trigger] wait_ok(now, u) by {
+                            assert(wait_ok(s, u));
+                        }
+                    }
+                }
+            }
+            t = t + 1;
+        }
+        let ghost s = self.view();
+        proof {
+            lemma_expired(pre, MAX_TASKS as int);
+        }
+        self.sched.tick();
+        proof {
+            let now = self.view();
+            assert(now.blocked =~= s.blocked);
+            assert(now.queues =~= s.queues);
+            assert forall|u: int| 0 <= u < MAX_TASKS implies #[trigger] wait_ok(now, u) by {
+                assert(wait_ok(s, u));
+            }
+        }
+    }
+
+    fn position_of_blocked(&self, t: usize) -> (k: usize)
+        requires
+            self.ok(),
+            self.view().blocked.contains(t as int),
+        ensures
+            k < self.view().blocked.len(),
+            k == self.view().blocked.index_of(t as int),
+            self.view().blocked[k as int] == t,
+    {
+        let ghost s = self.view();
+        let mut k = 0;
+        while self.blocked[k] != t
+            invariant
+                self.ok(),
+                s == self.view(),
+                s.blocked.contains(t as int),
+                k < self.blocked_len == s.blocked.len(),
+                forall|j: int| 0 <= j < k ==> s.blocked[j] != t,
+            decreases self.blocked_len - k,
+        {
+            proof {
+                let w = choose|w: int| 0 <= w < s.blocked.len() && s.blocked[w] == t;
+                assert(s.blocked[k as int] != t);
+                assert(w > k);
+            }
+            k = k + 1;
+        }
+        proof {
+            assert(s.blocked[k as int] == t);
+        }
+        k
+    }
+
+    fn sem_take(&mut self, i: usize, limit: Limit)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).ok(),
+            sem_take(old(self).view(), i, limit, final(self).view()),
     {
         let ghost pre = self.view();
         if i >= MAX_SEMAPHORES || self.sched.current() == IDLE {
@@ -1013,33 +1359,32 @@ impl Kernel {
             }
             self.finish(Status::Done);
         } else {
-            self.block(Wait::Semaphore(i), 0);
+            self.wait_for(Wait::Semaphore(i), 0, limit);
         }
     }
 
-    fn sem_give(&mut self, i: usize)
+    fn signal(&mut self, i: usize) -> (accepted: bool)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            sem_give(old(self).view(), i, final(self).view()),
+            accepted == accepts(old(self).view(), Event::Signal(i)),
+            signal(old(self).view(), i, final(self).view()),
+            final(self).view().wait[old(self).view().current()] == Wait::Nothing,
+            final(self).view().current() == old(self).view().current(),
     {
         let ghost pre = self.view();
-        if i >= MAX_SEMAPHORES || self.sched.current() == IDLE {
-            self.finish(Status::Refused);
-            return;
+        if !self.accepts(Event::Signal(i)) {
+            return false;
         }
         match self.next_waiter(Wait::Semaphore(i)) {
             Some(k) => {
                 self.wake(k);
-                self.finish(Status::Done);
                 proof {
                     assert(pre.is_next_waiter(Wait::Semaphore(i), k as int));
                 }
             },
-            None => if self.semaphores[i] == u32::MAX {
-                self.finish(Status::Refused);
-            } else {
+            None => {
                 self.semaphores[i] = self.semaphores[i] + 1;
                 proof {
                     let s = self.view();
@@ -1050,8 +1395,22 @@ impl Kernel {
                         assert(pre.wait[t] != Wait::Semaphore(i));
                     }
                 }
-                self.finish(Status::Done);
             },
+        }
+        true
+    }
+
+    fn sem_give(&mut self, i: usize)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).ok(),
+            sem_give(old(self).view(), i, final(self).view()),
+    {
+        if self.sched.current() != IDLE && self.signal(i) {
+            self.finish(Status::Done);
+        } else {
+            self.finish(Status::Refused);
         }
     }
 
@@ -1079,12 +1438,12 @@ impl Kernel {
         }
     }
 
-    fn lock(&mut self, m: usize)
+    fn lock(&mut self, m: usize, limit: Limit)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            lock(old(self).view(), m, final(self).view()),
+            lock(old(self).view(), m, limit, final(self).view()),
     {
         let c = self.sched.current();
         if m >= MAX_MUTEXES || c == IDLE {
@@ -1099,7 +1458,7 @@ impl Kernel {
             Some(o) => if o == c {
                 self.finish(Status::Refused);
             } else {
-                self.block(Wait::Mutex(m), 0);
+                self.wait_for(Wait::Mutex(m), 0, limit);
             },
         }
     }
@@ -1137,23 +1496,24 @@ impl Kernel {
         }
     }
 
-    fn send(&mut self, q: usize, message: usize)
+    fn post_message(&mut self, q: usize, message: usize) -> (accepted: bool)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            send(old(self).view(), q, message, final(self).view()),
+            accepted == accepts(old(self).view(), Event::Post(q, message)),
+            post_message(old(self).view(), q, message, final(self).view()),
+            final(self).view().wait[old(self).view().current()] == Wait::Nothing,
+            final(self).view().current() == old(self).view().current(),
     {
         let ghost pre = self.view();
-        if q >= MAX_QUEUES || self.sched.current() == IDLE {
-            self.finish(Status::Refused);
-            return;
+        if !self.accepts(Event::Post(q, message)) {
+            return false;
         }
         match self.next_waiter(Wait::Message(q)) {
             Some(k) => {
                 let t = self.wake(k);
                 self.set_message(t, message);
-                self.finish(Status::Done);
                 proof {
                     assert(pre.is_next_waiter(Wait::Message(q), k as int));
                 }
@@ -1163,31 +1523,43 @@ impl Kernel {
                 proof {
                     assert(ring.view() == pre.queues[q as int]);
                 }
-                if ring.len() < QUEUE_CAPACITY {
-                    ring.push(message);
-                    self.queues[q] = ring;
-                    proof {
-                        assert(self.view().blocked =~= pre.blocked);
-                        assert(self.view().queues =~= pre.queues.update(q as int, ring.view()));
-                        assert forall|t: int| 0 <= t < MAX_TASKS implies #[trigger] pre.wait[t] != Wait::Room(q) by {
-                            assert(wait_ok(pre, t));
-                        }
-                        self.lemma_queue_changed(pre, q as int);
+                ring.push(message);
+                self.queues[q] = ring;
+                proof {
+                    assert(self.view().blocked =~= pre.blocked);
+                    assert(self.view().queues =~= pre.queues.update(q as int, ring.view()));
+                    assert forall|t: int| 0 <= t < MAX_TASKS implies #[trigger] pre.wait[t] != Wait::Room(q) by {
+                        assert(wait_ok(pre, t));
                     }
-                    self.finish(Status::Done);
-                } else {
-                    self.block(Wait::Room(q), message);
+                    self.lemma_queue_changed(pre, q as int);
                 }
             },
         }
+        true
     }
 
-    fn receive(&mut self, q: usize)
+    fn send(&mut self, q: usize, message: usize, limit: Limit)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            receive(old(self).view(), q, final(self).view()),
+            send(old(self).view(), q, message, limit, final(self).view()),
+    {
+        if q >= MAX_QUEUES || self.sched.current() == IDLE {
+            self.finish(Status::Refused);
+        } else if self.post_message(q, message) {
+            self.finish(Status::Done);
+        } else {
+            self.wait_for(Wait::Room(q), message, limit);
+        }
+    }
+
+    fn receive(&mut self, q: usize, limit: Limit)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).ok(),
+            receive(old(self).view(), q, limit, final(self).view()),
     {
         let ghost pre = self.view();
         let c = self.sched.current();
@@ -1200,7 +1572,7 @@ impl Kernel {
             assert(ring.view() == pre.queues[q as int]);
         }
         if ring.len() == 0 {
-            self.block(Wait::Message(q), 0);
+            self.wait_for(Wait::Message(q), 0, limit);
             return;
         }
         proof {

@@ -20,11 +20,11 @@ from plainfig import figure, main, waveform
         "Only the grey part is verified. It has no unsafe code and never touches hardware.")
 def _(f):
     w, h, gap = 440, 46, 30
-    rows = [("Tasks", "src/bin: m1, ipc, mutex, stress", "wave"),
+    rows = [("Tasks", "src/bin: m1, ipc, mutex, timeout, interrupt, stress", "wave"),
             ("Task API and glue", "sync.rs, tasks.rs: stacks, contexts, system calls", "wave"),
             ("Kernel core", "kernel.rs, sched.rs, ring.rs", "bar"),
             ("Architecture", "arch/: riscv, arm64, armv8m", "wave"),
-            ("Board", "board/: console, timer, exit", "wave")]
+            ("Board", "board/: console, timer, interrupts, exit", "wave")]
     # The core is beside the path from tasks to hardware, not on it.
     path = [rows[0], rows[1], rows[3], rows[4]]
     for i, (name, detail, cls) in enumerate(path):
@@ -45,8 +45,8 @@ def _(f):
 
 @figure("task-states", "States of a task",
         "Three states: ready, sleeping and blocked. The scheduler runs the best ready task. sleep(n) moves the running task to sleeping, the n-th tick moves it back. "
-        "A call on an unavailable object moves it to blocked, and a hand-over by another task moves it back.",
-        "The running task is one of the ready ones. Only ticks end a sleep, and only another task ends a block.")
+        "A call on an unavailable object moves it to blocked, and a hand-over by another task or an interrupt handler, or the end of its time limit, moves it back.",
+        "The running task is one of the ready ones. Only ticks end a sleep. Another task, an interrupt handler or a tick ends a block.")
 def _(f):
     r = 44
     f.state(300, 70, "READY", "(one runs)", r=r)
@@ -60,6 +60,7 @@ def _(f):
     f.text(180, 132, "n-th tick")
     f.text(420, 18, "object unavailable")
     f.text(420, 132, "handed over")
+    f.text(420, 150, "or time limit")
 
 
 @waveform("preemption", "A tick preempts a task",

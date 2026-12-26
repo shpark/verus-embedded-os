@@ -1,4 +1,4 @@
-//! QEMU `virt` for RV32 and RV64: NS16550A UART, CLINT timer, test finisher.
+//! QEMU `virt` for RV32 and RV64: NS16550A UART, PLIC, CLINT timer, test finisher.
 const UART_THR: *mut u8 = 0x1000_0000 as *mut u8;
 const UART_LSR: *const u8 = 0x1000_0005 as *const u8;
 const LSR_THR_EMPTY: u8 = 1 << 5;
@@ -22,6 +22,62 @@ pub fn exit(code: u16) -> ! {
     unsafe { FINISHER.write_volatile(v) };
     loop {
         core::hint::spin_loop();
+    }
+}
+
+/// Receiving on the console UART, by interrupt.
+pub mod uart {
+    const RBR: *const u8 = 0x1000_0000 as *const u8;
+    const IER: *mut u8 = 0x1000_0001 as *mut u8;
+    const LSR: *const u8 = 0x1000_0005 as *const u8;
+    const IER_RECEIVED: u8 = 1;
+    const LSR_DATA_READY: u8 = 1;
+    pub const RX_IRQ: usize = 10;
+
+    /// Interrupt on `RX_IRQ` while there is a byte to `read`.
+    pub fn listen() {
+        // SAFETY: fixed, always-mapped UART registers.
+        unsafe { IER.write_volatile(IER_RECEIVED) };
+    }
+
+    pub fn read() -> Option<u8> {
+        // SAFETY: as above.
+        unsafe { (LSR.read_volatile() & LSR_DATA_READY != 0).then(|| RBR.read_volatile()) }
+    }
+}
+
+pub mod irq {
+    //! PLIC, context 0: hart 0 in M-mode.
+    const PRIORITY: *mut u32 = 0x0C00_0000 as *mut u32;
+    const ENABLE: *mut u32 = 0x0C00_2000 as *mut u32;
+    const THRESHOLD: *mut u32 = 0x0C20_0000 as *mut u32;
+    const CLAIM: *mut u32 = 0x0C20_0004 as *mut u32;
+
+    /// # Safety
+    /// Call only before the first task runs, with interrupts off.
+    pub unsafe fn enable(line: usize) {
+        assert!((1..=95).contains(&line), "no interrupt line {line}");
+        PRIORITY.add(line).write_volatile(1);
+        let enable = ENABLE.add(line / 32);
+        enable.write_volatile(enable.read_volatile() | 1 << (line % 32));
+        THRESHOLD.write_volatile(0);
+    }
+
+    /// The pending interrupt to handle, if there is one. Then call `complete`.
+    ///
+    /// # Safety
+    /// Call only from the interrupt handler.
+    pub unsafe fn claim() -> Option<usize> {
+        match CLAIM.read_volatile() {
+            0 => None,
+            line => Some(line as usize),
+        }
+    }
+
+    /// # Safety
+    /// `line` must come from `claim`, and its device must have been served.
+    pub unsafe fn complete(line: usize) {
+        CLAIM.write_volatile(line as u32);
     }
 }
 
@@ -60,10 +116,9 @@ pub mod timer {
     ///
     /// # Safety
     /// Call only from the timer interrupt.
-    pub unsafe fn ack() -> bool {
+    pub unsafe fn ack() {
         let lo = MTIMECMP.read_volatile() as u64;
         let hi = MTIMECMP.add(1).read_volatile() as u64;
         set_deadline((hi << 32 | lo) + CYCLES_PER_TICK);
-        true
     }
 }

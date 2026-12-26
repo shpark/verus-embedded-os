@@ -27,7 +27,7 @@
 <rect x="-8" y="-8" width="737" height="291" fill="#fff"/>
 <rect class="wave" x="0" y="0" width="440" height="46"/>
 <text class="name" x="14" y="19" text-anchor="start">Tasks</text>
-<text x="14" y="37" text-anchor="start">src/bin: m1, ipc, mutex, stress</text>
+<text x="14" y="37" text-anchor="start">src/bin: m1, ipc, mutex, timeout, interrupt, stress</text>
 <rect class="wave" x="0" y="76" width="440" height="46"/>
 <text class="name" x="14" y="95" text-anchor="start">Task API and glue</text>
 <text x="14" y="113" text-anchor="start">sync.rs, tasks.rs: stacks, contexts, system calls</text>
@@ -42,7 +42,7 @@
 <path class="dot" d="M220 122 L223.8 131 L216.2 131 Z"/>
 <rect class="wave" x="0" y="228" width="440" height="46"/>
 <text class="name" x="14" y="247" text-anchor="start">Board</text>
-<text x="14" y="265" text-anchor="start">board/: console, timer, exit</text>
+<text x="14" y="265" text-anchor="start">board/: console, timer, interrupts, exit</text>
 <path class="wave" fill="none" d="M 220 204 L 220 222"/>
 <path class="dot" d="M220 228 L216.2 219 L223.8 219 Z"/>
 <path class="dot" d="M220 198 L223.8 207 L216.2 207 Z"/>

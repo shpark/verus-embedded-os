@@ -12,8 +12,8 @@
 //!
 //! A port must run each kernel entry to completion with every kernel-entering
 //! interrupt masked, save the complete context of the interrupted task, and
-//! call `tasks::kernel_entry` exactly once per tick or system call, resuming
-//! what it returns. A fault inside the kernel must be reported without
+//! call `tasks::kernel_entry` exactly once per tick, device interrupt or system
+//! call, resuming what it returns. It completes a device interrupt after that call. A fault inside the kernel must be reported without
 //! re-entering it.
 
 pub mod selftest;

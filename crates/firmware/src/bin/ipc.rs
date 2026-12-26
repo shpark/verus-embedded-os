@@ -5,7 +5,7 @@
 #![no_std]
 #![no_main]
 
-use firmware::sync::{Queue, Refused, Semaphore};
+use firmware::sync::{Error, Queue, Semaphore};
 use firmware::{board, println, tasks};
 use kernel_core::ring::QUEUE_CAPACITY;
 
@@ -51,8 +51,8 @@ extern "C" fn slow_consumer() -> ! {
     // Two initial units, then a refusal for objects that do not exist.
     UNITS.take().unwrap();
     UNITS.take().unwrap();
-    assert_eq!(Semaphore::new(99).take(), Err(Refused));
-    assert_eq!(Queue::new(99).send(1), Err(Refused));
+    assert_eq!(Semaphore::new(99).take(), Err(Error::Refused));
+    assert_eq!(Queue::new(99).send(1), Err(Error::Refused));
     println!("ipc: pass");
     board::exit(0)
 }

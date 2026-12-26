@@ -17,14 +17,22 @@ pub struct App {
     pub tasks: &'static [(usize, tasks::Entry)],
     /// (semaphore index, initial units)
     pub semaphores: &'static [(usize, u32)],
+    /// (interrupt line, handler)
+    pub interrupts: &'static [(usize, tasks::Handler)],
 }
 
-/// Define the application: its tasks and the initial units of its semaphores.
+/// Define the application: its tasks, the initial units of its semaphores, and
+/// its interrupt handlers.
 #[macro_export]
 macro_rules! app {
-    (tasks: [$($task:expr),* $(,)?] $(, semaphores: [$($sem:expr),* $(,)?])? $(,)?) => {
+    (tasks: [$($task:expr),* $(,)?] $(, semaphores: [$($sem:expr),* $(,)?])?
+     $(, interrupts: [$($irq:expr),* $(,)?])? $(,)?) => {
         #[no_mangle]
-        static APP: $crate::App = $crate::App { tasks: &[$($task),*], semaphores: &[$($($sem),*)?] };
+        static APP: $crate::App = $crate::App {
+            tasks: &[$($task),*],
+            semaphores: &[$($($sem),*)?],
+            interrupts: &[$($($irq),*)?],
+        };
     };
 }
 

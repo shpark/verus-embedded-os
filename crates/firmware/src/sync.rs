@@ -1,13 +1,24 @@
 //! Kernel objects for tasks. Each names an object of the verified kernel by index.
-use crate::tasks::{self, call};
+//!
+//! Calls that can block come in three forms: plain ones wait for as long as it
+//! takes, `*_within` gives up at the `ticks`th tick from now, and `try_*` does
+//! not wait. A call that gives up has no effect. The first tick may come at any
+//! moment, so a limit of `n` is between `n - 1` and `n` periods.
+//!
+//! These are for tasks. Interrupt handlers use [`crate::tasks::Interrupt`].
+use crate::tasks::{self, call, FOREVER};
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 
-/// The kernel refused the call: see `kernel_core::kernel::Status::Refused`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Refused;
+pub enum Error {
+    /// See `kernel_core::kernel::Status::Refused`.
+    Refused,
+    /// The limit passed first.
+    TimedOut,
+}
 
-pub struct Semaphore(usize);
+pub struct Semaphore(pub(crate) usize);
 
 impl Semaphore {
     pub const fn new(index: usize) -> Self {
@@ -15,17 +26,25 @@ impl Semaphore {
     }
 
     /// Take a unit; block while there is none.
-    pub fn take(&self) -> Result<(), Refused> {
-        call(tasks::SYS_SEM_TAKE, self.0, 0).map(drop)
+    pub fn take(&self) -> Result<(), Error> {
+        self.take_within(FOREVER)
     }
 
-    pub fn give(&self) -> Result<(), Refused> {
-        call(tasks::SYS_SEM_GIVE, self.0, 0).map(drop)
+    pub fn take_within(&self, ticks: u32) -> Result<(), Error> {
+        call(tasks::SYS_SEM_TAKE, self.0, 0, ticks).map(drop)
+    }
+
+    pub fn try_take(&self) -> Result<(), Error> {
+        self.take_within(0)
+    }
+
+    pub fn give(&self) -> Result<(), Error> {
+        call(tasks::SYS_SEM_GIVE, self.0, 0, 0).map(drop)
     }
 }
 
 /// FIFO queue of word-sized messages.
-pub struct Queue(usize);
+pub struct Queue(pub(crate) usize);
 
 impl Queue {
     pub const fn new(index: usize) -> Self {
@@ -33,13 +52,29 @@ impl Queue {
     }
 
     /// Append a message; block while the queue is full.
-    pub fn send(&self, message: usize) -> Result<(), Refused> {
-        call(tasks::SYS_SEND, self.0, message).map(drop)
+    pub fn send(&self, message: usize) -> Result<(), Error> {
+        self.send_within(message, FOREVER)
+    }
+
+    pub fn send_within(&self, message: usize, ticks: u32) -> Result<(), Error> {
+        call(tasks::SYS_SEND, self.0, message, ticks).map(drop)
+    }
+
+    pub fn try_send(&self, message: usize) -> Result<(), Error> {
+        self.send_within(message, 0)
     }
 
     /// Take the oldest message; block while the queue is empty.
-    pub fn receive(&self) -> Result<usize, Refused> {
-        call(tasks::SYS_RECEIVE, self.0, 0)
+    pub fn receive(&self) -> Result<usize, Error> {
+        self.receive_within(FOREVER)
+    }
+
+    pub fn receive_within(&self, ticks: u32) -> Result<usize, Error> {
+        call(tasks::SYS_RECEIVE, self.0, 0, ticks)
+    }
+
+    pub fn try_receive(&self) -> Result<usize, Error> {
+        self.receive_within(0)
     }
 }
 
@@ -61,8 +96,16 @@ impl<T> Mutex<T> {
 
     /// Acquire the mutex; block while another task holds it. Refused if the
     /// caller already holds it.
-    pub fn lock(&self) -> Result<MutexGuard<'_, T>, Refused> {
-        call(tasks::SYS_LOCK, self.index, 0)?;
+    pub fn lock(&self) -> Result<MutexGuard<'_, T>, Error> {
+        self.lock_within(FOREVER)
+    }
+
+    pub fn try_lock(&self) -> Result<MutexGuard<'_, T>, Error> {
+        self.lock_within(0)
+    }
+
+    pub fn lock_within(&self, ticks: u32) -> Result<MutexGuard<'_, T>, Error> {
+        call(tasks::SYS_LOCK, self.index, 0, ticks)?;
         Ok(MutexGuard { mutex: self, _not_send: core::marker::PhantomData })
     }
 }
@@ -90,6 +133,6 @@ impl<T> DerefMut for MutexGuard<'_, T> {
 
 impl<T> Drop for MutexGuard<'_, T> {
     fn drop(&mut self) {
-        call(tasks::SYS_UNLOCK, self.mutex.index, 0).expect("mutex guard dropped by another task");
+        call(tasks::SYS_UNLOCK, self.mutex.index, 0, 0).expect("mutex guard dropped by another task");
     }
 }

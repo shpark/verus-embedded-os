@@ -6,12 +6,14 @@ Armv8-M, in QEMU, on one core.
 
 - Fixed-priority scheduling, round-robin within a priority
 - Sleep, counting semaphores, message queues, and mutexes with priority inheritance
+- Time limits on every blocking call
+- Interrupt handlers that wake tasks through semaphores and queues
 - No heap: tasks and kernel objects are static
 
 ![Layers of the kernel](docs/figures/layers.svg)
 
-Only the grey part is verified: scheduling, blocking, hand-over and priority
-inheritance follow a written specification. Boot, traps and context switches are
+Only the grey part is verified: scheduling, blocking, time limits, hand-over and
+priority inheritance follow a written specification. Boot, traps and context switches are
 tested, not proven. All tasks run privileged, without isolation. This is a research
 project and not ready for products.
 
@@ -37,6 +39,20 @@ extern "C" fn reader() -> ! {
 }
 ```
 
+Blocking calls also come with a limit, such as `EVENTS.receive_within(100)`, or
+without waiting, such as `EVENTS.try_receive()`. An interrupt handler passes on
+what a device delivers:
+
+```rust
+firmware::app!(tasks: [(2, reader)], interrupts: [(uart::RX_IRQ, received)]);
+
+fn received(interrupt: &mut Interrupt) {
+    while let Some(byte) = uart::read() {
+        let _ = interrupt.send(&EVENTS, byte as usize); // refused if the queue is full
+    }
+}
+```
+
 The programs in `crates/firmware/src/bin` are complete examples.
 
 ## Documentation
@@ -44,3 +60,8 @@ The programs in `crates/firmware/src/bin` are complete examples.
 - [docs/DESIGN.md](docs/DESIGN.md): how it works and what is proven
 - [docs/TRUSTED.md](docs/TRUSTED.md): what the proofs do not cover
 - [docs/INTERFACES.md](docs/INTERFACES.md): layers, targets and workflow
+
+## Licence
+
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option. Contributions
+are under the same terms.

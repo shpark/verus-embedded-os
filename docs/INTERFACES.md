@@ -17,7 +17,7 @@ Ask a file's owner before editing it. Change this document before changing a sha
 | `kernel-core` | Verified kernel state and transitions | nothing |
 | `firmware/src/tasks.rs` | Stacks, contexts, system calls | `kernel-core`, `arch` |
 | `firmware/src/arch/<family>` | Boot, traps, context switch | `board` |
-| `firmware/src/board/<machine>` | Console, timer, exit | nothing |
+| `firmware/src/board/<machine>` | Console, timer, interrupt controller, exit | nothing |
 
 The contracts are at the top of `arch/mod.rs` and `board/mod.rs`. To add a
 target, implement both, add a linker script, and list the target in
@@ -37,7 +37,8 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
 
 - One core. The kernel runs with interrupts masked, so each kernel entry is one
   atomic transition: `(state, event) -> (state, next task)`.
-- On Armv8-M, SVCall and SysTick share one priority to keep this true. PendSV is not used.
+- On Armv8-M, SVCall, SysTick and device interrupts share one priority to keep this true. PendSV is not used.
+- An interrupt handler runs inside such an entry and may cause several transitions.
 - `MAX_TASKS` static task slots, no heap. Task 0 is the idle task.
 - A larger priority value is more urgent. Level 0 belongs to the idle task alone.
 
@@ -49,9 +50,11 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
     start() -> TaskId                first task to run
     step(event) -> TaskId            task to resume
     result(id) -> (Status, message)  valid when the task runs again
+    accepts(event) -> bool           whether a `Signal` or `Post` would be carried out
 
 `Event` is `Tick`, `Yield`, `Sleep`, `SemTake`, `SemGive`, `Lock`, `Unlock`,
-`Send` or `Receive`. See [DESIGN.md](DESIGN.md) for what each does and what is proven.
+`Send`, `Receive`, or from interrupt handlers `Signal` and `Post`. Those that can
+block carry a `Limit`: `None`, or a number of ticks. See [DESIGN.md](DESIGN.md) for what each does and what is proven.
 
 ## Workflow
 

@@ -1,4 +1,4 @@
-//! QEMU `mps2-an505` (Cortex-M33), Secure aliases: CMSDK UART and SysTick.
+//! QEMU `mps2-an505` (Cortex-M33), Secure aliases: CMSDK UART, NVIC and SysTick.
 #[path = "semihosting.rs"]
 mod semihosting;
 pub use semihosting::exit;
@@ -26,6 +26,52 @@ pub fn putc(b: u8) {
     }
 }
 
+/// Receiving on the console UART, by interrupt.
+pub mod uart {
+    use super::*;
+    const UART_INTCLEAR: *mut u32 = 0x5020_000C as *mut u32;
+    const STATE_RX_FULL: u32 = 1 << 1;
+    const CTRL_RX_ENABLE: u32 = 1 << 1;
+    const CTRL_RX_INTERRUPT: u32 = 1 << 3;
+    const INT_RX: u32 = 1 << 1;
+    pub const RX_IRQ: usize = 32;
+
+    /// Interrupt on `RX_IRQ` when a byte arrives. `read` it to end the interrupt.
+    pub fn listen() {
+        // SAFETY: fixed, always-mapped UART registers.
+        unsafe { UART_CTRL.write_volatile(CTRL_TX_ENABLE | CTRL_RX_ENABLE | CTRL_RX_INTERRUPT) };
+    }
+
+    pub fn read() -> Option<u8> {
+        // SAFETY: as above. The interrupt is cleared before the buffer is freed,
+        // so that of the next byte is not cleared with it.
+        unsafe {
+            if UART_STATE.read_volatile() & STATE_RX_FULL == 0 {
+                return None;
+            }
+            UART_INTCLEAR.write_volatile(INT_RX);
+            Some(UART_DATA.read_volatile() as u8)
+        }
+    }
+}
+
+pub mod irq {
+    //! NVIC. The hardware claims and completes interrupts by itself.
+    const ISER: *mut u32 = 0xE000_E100 as *mut u32;
+    const IPR: *mut u8 = 0xE000_E400 as *mut u8;
+
+    /// Enable at the lowest priority, which is that of the kernel, so that no
+    /// kernel entry preempts another.
+    ///
+    /// # Safety
+    /// Call only before the first task runs, with interrupts off.
+    pub unsafe fn enable(line: usize) {
+        assert!(line < 128, "no interrupt line {line}");
+        IPR.add(line).write_volatile(0xff);
+        ISER.add(line / 32).write_volatile(1 << (line % 32));
+    }
+}
+
 pub mod timer {
     //! SysTick reloads itself, so ticks do not drift. A tick that stays pending
     //! for a whole period absorbs the next one.
@@ -47,7 +93,5 @@ pub mod timer {
     ///
     /// # Safety
     /// Call only from the SysTick handler.
-    pub unsafe fn ack() -> bool {
-        true
-    }
+    pub unsafe fn ack() {}
 }
