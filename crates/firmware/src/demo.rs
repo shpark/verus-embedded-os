@@ -33,7 +33,8 @@ extern "C" fn high() -> ! {
     tasks::sleep(SLEEP_TICKS);
     let slept = tasks::ticks().wrapping_sub(before);
     println!("task:high wake");
-    assert!(slept == SLEEP_TICKS, "slept {slept} ticks, not {SLEEP_TICKS}");
+    // More is possible: ticks can also land just before and after the sleep.
+    assert!(slept >= SLEEP_TICKS, "slept only {slept} of {SLEEP_TICKS} ticks");
     println!("task:high run");
     HIGH_RUNS.store(1, Relaxed);
     done()

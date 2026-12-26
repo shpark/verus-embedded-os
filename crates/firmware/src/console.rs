@@ -1,4 +1,5 @@
-//! Polled console output.
+//! Polled console output. There is no lock, so lines printed by tasks that
+//! preempt each other can interleave.
 use core::fmt;
 
 pub struct Console;

@@ -20,6 +20,7 @@ extern "C" fn kmain() -> ! {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
+    arch::mask_interrupts();
     println!("PANIC: {info}");
     board::exit(1)
 }

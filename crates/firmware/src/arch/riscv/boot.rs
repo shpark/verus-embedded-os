@@ -28,6 +28,7 @@ _start:
 
     # Used until arch::start installs trap_entry: report failure to QEMU.
     .balign 4
+    .globl early_trap
 early_trap:
     li t0, 0x100000
     li t1, 0x23333

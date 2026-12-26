@@ -1,8 +1,10 @@
 //! RISC-V port for RV32 and RV64, M-mode only, no FPU.
 //!
 //! Tasks run in M-mode with interrupts on. Every trap saves the full register
-//! context on the task's own stack, switches to the kernel stack (kept in
-//! `mscratch`), and calls `handle_trap`, which returns the frame to resume.
+//! context on the task's own stack, switches to the kernel stack, and calls
+//! `handle_trap`, which returns the frame to resume. `mscratch` holds the
+//! kernel stack while a task runs and 0 while the kernel runs, so a fault in
+//! the kernel is recognised and reported without overwriting its stack.
 //! Hardware keeps interrupts masked until `mret`, so a kernel entry is never
 //! preempted.
 use crate::board::timer;
@@ -81,6 +83,9 @@ global_asm!(
     .balign 4
     .globl trap_entry
 trap_entry:
+    csrrw sp, mscratch, sp
+    beqz sp, 1f                 # trapped in the kernel itself
+    csrrw sp, mscratch, sp      # back to the task's stack
     addi sp, sp, -32*{xb}
     FRAME ST
     csrr t0, mepc
@@ -88,7 +93,7 @@ trap_entry:
     ST t0, 29
     ST t1, 30
     mv a0, sp
-    csrr sp, mscratch
+    csrrw sp, mscratch, zero
     call handle_trap
     .globl resume
 resume:                         # a0 = frame of the task to run
@@ -97,9 +102,17 @@ resume:                         # a0 = frame of the task to run
     LD t1, 30
     csrw mepc, t0
     csrw mstatus, t1
+    la t0, __stack_top
+    csrw mscratch, t0
     FRAME LD
     addi sp, sp, 32*{xb}
     mret
+
+1:  csrr sp, mscratch           # keep using the interrupted kernel stack
+    la t0, early_trap           # a second fault just exits
+    csrw mtvec, t0
+    andi sp, sp, -16
+    call kernel_fault
 "#,
     xb = const XB,
 );
@@ -107,7 +120,6 @@ resume:                         # a0 = frame of the task to run
 extern "C" {
     fn trap_entry();
     fn resume(frame: *mut Frame) -> !;
-    static __stack_top: u8;
 }
 
 const MSTATUS_MPP_M: usize = 0b11 << 11;
@@ -143,20 +155,34 @@ pub unsafe fn init_frame(stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mu
 pub unsafe fn start(first: *mut Frame) -> ! {
     timer::start();
     asm!(
-        "csrw mscratch, {sp}",
+        "csrw mscratch, zero",
         "csrw mtvec, {vec}",
         "csrw mie, {mie}",
-        sp = in(reg) &raw const __stack_top,
         vec = in(reg) trap_entry as *const () as usize,
         mie = in(reg) MIE_MTIE,
     );
     resume(first)
 }
 
+fn cause_and_value() -> (usize, usize) {
+    let (cause, tval): (usize, usize);
+    // SAFETY: only reads trap CSRs.
+    unsafe { asm!("csrr {}, mcause", "csrr {}, mtval", out(reg) cause, out(reg) tval) };
+    (cause, tval)
+}
+
+#[no_mangle]
+extern "C" fn kernel_fault() -> ! {
+    let (cause, tval) = cause_and_value();
+    let mepc: usize;
+    // SAFETY: only reads a trap CSR.
+    unsafe { asm!("csrr {}, mepc", out(reg) mepc) };
+    panic!("fault in kernel: mcause={cause:#x} mepc={mepc:#x} mtval={tval:#x}");
+}
+
 #[no_mangle]
 unsafe extern "C" fn handle_trap(frame: *mut Frame) -> *mut Frame {
-    let (cause, tval): (usize, usize);
-    asm!("csrr {}, mcause", "csrr {}, mtval", out(reg) cause, out(reg) tval);
+    let (cause, tval) = cause_and_value();
     let why = match cause {
         CAUSE_TIMER => {
             timer::ack();
@@ -174,6 +200,12 @@ unsafe extern "C" fn handle_trap(frame: *mut Frame) -> *mut Frame {
 pub fn syscall(number: usize, arg: usize) {
     // SAFETY: the trap handler preserves every register.
     unsafe { asm!("ecall", in("a7") number, in("a0") arg) };
+}
+
+/// Mask interrupts for good; used when panicking.
+pub fn mask_interrupts() {
+    // SAFETY: clears mstatus.MIE only.
+    unsafe { asm!("csrci mstatus, 8") };
 }
 
 pub fn wait_for_interrupt() {

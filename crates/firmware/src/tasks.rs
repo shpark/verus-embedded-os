@@ -60,7 +60,9 @@ pub unsafe fn run(tasks: &[(usize, Entry)]) -> ! {
     }
     table.current = kernel.start().index;
     table.kernel = Some(kernel);
-    arch::start(table.frames[table.current])
+    // `table` must not be used past this point: trap handlers take over.
+    let first = table.frames[table.current];
+    arch::start(first)
 }
 
 pub enum Entered {
