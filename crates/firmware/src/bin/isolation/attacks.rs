@@ -26,6 +26,7 @@ static SURVIVED: AtomicUsize = AtomicUsize::new(0);
 static VICTIM_STACK: AtomicUsize = AtomicUsize::new(0);
 static ALIVE: AtomicUsize = AtomicUsize::new(0);
 static CHECKED: Semaphore = Semaphore::new(0);
+static TURN: Semaphore = Semaphore::new(1);
 // SAFETY: the only mutex with this index.
 static HELD: Mutex<()> = unsafe { Mutex::new(0, ()) };
 
@@ -131,10 +132,9 @@ fn attack(index: usize) {
 }
 
 extern "C" fn attacker() -> ! {
+    TURN.take().unwrap();
     let index = NEXT.load(Relaxed);
     NEXT.store(index + 1, Relaxed);
-    // One after another, once the victim has published its stack.
-    tasks::sleep(2 + 3 * index as u32);
     attack(index);
     tasks::stop()
 }
@@ -153,6 +153,11 @@ extern "C" fn victim() -> ! {
 }
 
 extern "C" fn observer() -> ! {
+    // The victim has published its stack, since it is more urgent. So are the
+    // attackers: each is done before the next one gets its turn.
+    for _ in 0..5 {
+        TURN.give().unwrap();
+    }
     CHECKED.take().unwrap();
     assert_eq!(ALIVE.load(Relaxed), 30);
     assert_eq!(SURVIVED.load(Relaxed), 0, "an attack was not stopped");
