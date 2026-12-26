@@ -15,6 +15,7 @@ use crate::tasks::{kernel_entry, Entered, Fault};
 use core::arch::asm;
 use kernel_core::context::{V8M_CONTROL, V8M_EXC_RETURN, V8M_SAVE_AREA, V8M_SP, V8M_SP_LIMIT};
 use kernel_core::memory::{Access, Range};
+use kernel_core::protect;
 
 mod boot;
 mod encode;
@@ -113,8 +114,8 @@ const MPU_CTRL: *mut u32 = 0xE000_ED94 as *mut u32;
 /// On, and privileged code may use the whole default memory map besides.
 const MPU_CTRL_ENABLE_PRIVDEFENA: u32 = 0b101;
 const MPU_RNR: *mut usize = 0xE000_ED98 as *mut usize;
-const MPU_RBAR: *mut usize = 0xE000_ED9C as *mut usize;
-const MPU_RLAR: *mut usize = 0xE000_EDA0 as *mut usize;
+const MPU_RBAR: *mut u32 = 0xE000_ED9C as *mut u32;
+const MPU_RLAR: *mut u32 = 0xE000_EDA0 as *mut u32;
 const MPU_MAIR0: *mut u32 = 0xE000_EDC0 as *mut u32;
 const MPU_CTRL_NS: *mut u32 = 0xE002_ED94 as *mut u32;
 /// Attribute 0: normal memory, not cacheable.
@@ -123,22 +124,11 @@ const MAIR_NORMAL: u32 = 0x44;
 const STACK_REGION: usize = 3;
 
 unsafe fn set_region(number: usize, range: Range, access: Access) {
-    const NEVER_EXECUTE: usize = 1;
-    const UNPRIVILEGED: usize = 1 << 1;
-    const READ_ONLY: usize = 1 << 2;
-    let permissions = UNPRIVILEGED
-        | match access {
-            Access::Code => READ_ONLY,
-            Access::Read => READ_ONLY | NEVER_EXECUTE,
-            Access::ReadWrite => NEVER_EXECUTE,
-        };
+    let words = protect::mpu(range, access);
     MPU_RNR.write_volatile(number);
     MPU_RLAR.write_volatile(0); // off, so that no mixture is ever in force
-    MPU_RBAR.write_volatile(range.start | permissions);
-    if range.start < range.end {
-        // The last address, with its low bits replaced by the enable bit.
-        MPU_RLAR.write_volatile((range.end - 1) & !(PROTECTION_UNIT - 1) | 1);
-    }
+    MPU_RBAR.write_volatile(words.rbar);
+    MPU_RLAR.write_volatile(words.rlar);
     asm!("dsb", "isb");
 }
 

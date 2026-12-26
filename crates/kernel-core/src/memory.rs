@@ -112,11 +112,16 @@ pub open spec fn napot_has(y: nat, a: int) -> bool {
     start <= a < start + 8 * pow2(ones(y))
 }
 
+pub open spec fn napot_spec(range: Range) -> usize {
+    (range.start / 4 + (range.size() / 8 - 1)) as usize
+}
+
 /// The value of `pmpaddr` for a region.
 pub fn napot(range: Range) -> (y: usize)
     requires
         range.natural(8),
     ensures
+        y == napot_spec(range),
         forall|a: int| #[trigger] napot_has(y as nat, a) <==> range.has(a),
 {
     let size = range.end - range.start;
@@ -149,7 +154,7 @@ pub fn napot(range: Range) -> (y: usize)
     range.start / 4 + (size / 8 - 1)
 }
 
-proof fn lemma_ones(n: nat, k: nat)
+pub proof fn lemma_ones(n: nat, k: nat)
     ensures
         2 * k * pow2(n) + pow2(n) - 1 >= 0,
         ones((2 * k * pow2(n) + pow2(n) - 1) as nat) == n,
@@ -174,6 +179,47 @@ proof fn lemma_ones(n: nat, k: nat)
         assert(y == 2 * h + 1);
         assert(y as nat / 2 == h);
     }
+}
+
+/// The ends of a natural region are multiples of any smaller power of two.
+pub proof fn lemma_natural_aligned(range: Range, n: nat)
+    requires
+        range.natural(pow2(n) as int),
+    ensures
+        range.start as int % pow2(n) as int == 0,
+        range.end as int % pow2(n) as int == 0,
+{
+    reveal(natural);
+    let size = range.size();
+    let unit = pow2(n) as int;
+    let m = choose|m: nat| size == pow2(m);
+    lemma_pow2_pos(n);
+    if m < n {
+        lemma_pow2_strictly_increases(m, n);
+    }
+    lemma_pow2_adds((m - n) as nat, n);
+    let q = pow2((m - n) as nat) as int;
+    let k = range.start as int / size;
+    lemma_fundamental_div_mod(range.start as int, size);
+    assert(range.start == unit * (q * k)) by (nonlinear_arith)
+        requires
+            range.start == size * k,
+            size == q * unit,
+    ;
+    assert(range.end == unit * (q * k + q)) by (nonlinear_arith)
+        requires
+            range.start == unit * (q * k),
+            range.end == range.start + q * unit,
+    ;
+    vstd::arithmetic::div_mod::lemma_mod_multiples_basic(q * k, unit);
+    vstd::arithmetic::div_mod::lemma_mod_multiples_basic(q * k + q, unit);
+    assert(unit * (q * k) == (q * k) * unit && unit * (q * k + q) == (q * k + q) * unit) by (nonlinear_arith);
+}
+
+/// No address is in two of the regions.
+pub open spec fn disjoint(regions: Seq<(Range, Access)>) -> bool {
+    forall|i: int, j: int, a: int|
+        0 <= i < regions.len() && 0 <= j < regions.len() && #[trigger] regions[i].0.has(a) && #[trigger] regions[j].0.has(a) ==> i == j
 }
 
 /// Where the linker put things.
@@ -212,6 +258,7 @@ impl Layout {
         &&& forall|a: int| #[trigger] self.protected(a) ==> !self.shared(a)
         &&& forall|a: int| #[trigger] self.kernel.has(a) ==> !self.stacks.has(a)
         &&& forall|a: int| #[trigger] self.data.has(a) ==> !self.text.has(a) && !self.rodata.has(a)
+        &&& forall|a: int| #[trigger] self.text.has(a) ==> !self.rodata.has(a)
         &&& forall|a: int| #[trigger] self.stacks.has(a) ==> !self.text.has(a) && !self.rodata.has(a)
     }
 
@@ -249,7 +296,7 @@ impl Layout {
         saved && fits && self.text.ok(unit) && self.rodata.ok(unit) && self.data.ok(unit)
             && self.kernel.apart(self.text) && self.kernel.apart(self.rodata) && self.kernel.apart(self.data)
             && self.kernel.apart(self.stacks) && self.stacks.apart(self.text) && self.stacks.apart(self.rodata)
-            && self.stacks.apart(self.data) && self.data.apart(self.text) && self.data.apart(self.rodata)
+            && self.stacks.apart(self.data) && self.data.apart(self.text) && self.data.apart(self.rodata) && self.text.apart(self.rodata)
     }
 
     /// Where the save area of a task starts.
@@ -287,6 +334,7 @@ impl Layout {
         ensures
             r@ == self.regions_spec(task as int),
             forall|i: int| 0 <= i < 4 ==> (#[trigger] r@[i]).0.natural(self.unit as int),
+            disjoint(r@),
     {
         let r = [
             (self.text, Access::Code),
@@ -296,6 +344,16 @@ impl Layout {
         ];
         proof {
             assert(r@ =~= self.regions_spec(task as int));
+            assert forall|i: int, j: int, a: int|
+                0 <= i < 4 && 0 <= j < 4 && #[trigger] r@[i].0.has(a) && #[trigger] r@[j].0.has(a) implies i == j by {
+                let stack = self.stack_spec(task as int);
+                assert(stack.has(a) ==> self.stacks.has(a));
+                assert(self.text.has(a) ==> !self.rodata.has(a));
+                assert(self.data.has(a) ==> !self.text.has(a) && !self.rodata.has(a));
+                assert(self.stacks.has(a) ==> !self.text.has(a) && !self.rodata.has(a));
+                assert(self.protected(a) ==> !self.shared(a));
+                assert(self.stacks.has(a) ==> self.protected(a));
+            }
         }
         r
     }

@@ -7,6 +7,7 @@ pub mod context;
 pub mod dispatcher;
 pub mod kernel;
 pub mod memory;
+pub mod protect;
 pub mod ring;
 pub mod sched;
 pub mod spec;

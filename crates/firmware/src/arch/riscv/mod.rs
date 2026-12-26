@@ -10,6 +10,7 @@ use crate::tasks::{interrupted, kernel_entry, serve, Entered, Fault};
 use core::arch::asm;
 use kernel_core::context::{PC, SAVE_AREA, STATUS};
 use kernel_core::memory::{napot, Access, Range};
+use kernel_core::protect::{self, PmpBits};
 
 mod boot;
 mod encode;
@@ -108,44 +109,32 @@ pub unsafe fn init_context(context: *mut Context, stack: Range, entry: extern "C
 /// The smallest region of the most coarse PMP that we know.
 pub const PROTECTION_UNIT: usize = 32;
 
-const PMP_POWER_OF_TWO: u8 = 0b11 << 3;
-/// `pmpaddr` for all of the address space.
-const EVERYTHING: usize = if usize::BITS == 32 { usize::MAX >> 3 } else { usize::MAX >> 10 };
-
-/// One entry for each region, the stack first. The lowest entry that matches
-/// decides. What none matches is denied to U-mode, but a chip may have fixed
-/// entries behind ours, so the last one denies the rest where the board asks for it.
+/// One entry for each region, the stack first. What no entry matches is denied
+/// to U-mode, but a chip may have fixed entries behind ours, so the last one
+/// denies the rest where the board asks for it.
 unsafe fn protect(regions: &[(Range, Access); 4]) {
-    let [(text, a), (rodata, b), (data, c), (stack, d)] = *regions;
     let [read, write, execute] = pmp::READ_WRITE_EXECUTE;
-    let config = |access| {
-        PMP_POWER_OF_TWO
-            | match access {
-                Access::Code => read | execute,
-                Access::Read => read,
-                Access::ReadWrite => read | write,
-            }
-    };
-    let rest = if pmp::DENY_REST { PMP_POWER_OF_TWO } else { 0 };
-    let entries = u64::from_le_bytes([config(d), config(a), config(b), config(c), rest, 0, 0, 0]);
-    let addresses = [napot(stack), napot(text), napot(rodata), napot(data), EVERYTHING];
+    let entries = protect::pmp(regions, PmpBits { read, write, execute }, pmp::DENY_REST);
+    let [a, b, c, d, e] = entries.addr;
+    let [p, q, r, s, t] = entries.config;
+    let config = u64::from_le_bytes([p, q, r, s, t, 0, 0, 0]);
     let mut found = [0usize; 5];
     let (low, high): (usize, usize);
     asm!("csrw pmpaddr0, {}", "csrw pmpaddr1, {}", "csrw pmpaddr2, {}", "csrw pmpaddr3, {}", "csrw pmpaddr4, {}",
-        in(reg) addresses[0], in(reg) addresses[1], in(reg) addresses[2], in(reg) addresses[3], in(reg) addresses[4]);
+        in(reg) a, in(reg) b, in(reg) c, in(reg) d, in(reg) e);
     #[cfg(target_pointer_width = "64")]
     asm!("csrw pmpcfg0, {0}", "csrw pmpcfg2, zero", "csrr {0}, pmpcfg0", "li {1}, 0",
-        inout(reg) entries as usize => low, out(reg) high);
+        inout(reg) config as usize => low, out(reg) high);
     #[cfg(target_pointer_width = "32")]
     asm!("csrw pmpcfg0, {0}", "csrw pmpcfg1, {1}", "csrw pmpcfg2, zero", "csrw pmpcfg3, zero", "csrr {0}, pmpcfg0", "csrr {1}, pmpcfg1",
-        inout(reg) entries as usize => low, inout(reg) (entries >> 32) as usize => high);
+        inout(reg) config as usize => low, inout(reg) (config >> 32) as usize => high);
     asm!("csrr {}, pmpaddr0", "csrr {}, pmpaddr1", "csrr {}, pmpaddr2", "csrr {}, pmpaddr3", "csrr {}, pmpaddr4",
         out(reg) found[0], out(reg) found[1], out(reg) found[2], out(reg) found[3], out(reg) found[4]);
     // Entries may be locked, or the chip may lack what we use. Some chips clear
     // the bits below their smallest region, which say nothing.
-    let same = found.iter().zip(&addresses).all(|(found, address)| found | 3 == address | 3);
+    let same = found.iter().zip(&entries.addr).all(|(found, wanted)| found | 3 == wanted | 3);
     let config_found = low as u64 | (high as u64) << 32;
-    assert!(same && config_found == entries, "PMP: {found:x?} {config_found:#x}");
+    assert!(same && config_found == config, "PMP: {found:x?} {config_found:#x}");
 }
 
 /// # Safety
