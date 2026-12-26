@@ -112,7 +112,7 @@ const fn high(value: u16) -> u8 {
 
 #[rustfmt::skip]
 const DEVICE: [u8; 18] = [
-    18, 1, 0x00, 0x02,              // USB 2.0
+    18, 1, 0x10, 0x01,              // USB 1.1: from 2.0 on, hosts ask for more
     2, 0, 0, PACKET as u8,          // communications device
     low(VENDOR), high(VENDOR), low(PRODUCT), high(PRODUCT),
     0x00, 0x01, 0, 1, 0, 1,         // only the product has a name; one configuration
@@ -391,6 +391,7 @@ impl<H: Hardware> Console<H> {
         if self.armed & 1 << endpoint == 0 {
             return;
         }
+        self.hw.write(EP_ABORT_DONE + CLEAR, 1 << endpoint); // one of before
         self.hw.write(EP_ABORT + SET, 1 << endpoint);
         let start = self.hw.micros();
         // The controller may be in the middle of a packet, which takes 50 us.

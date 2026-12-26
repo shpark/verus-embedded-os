@@ -11,6 +11,7 @@ import fcntl
 import glob
 import io
 import os
+import select
 import struct
 import subprocess
 import sys
@@ -68,8 +69,16 @@ class Port(io.FileIO):
         return data or b""
 
     def write(self, data):
-        while data:
-            data = data[super().write(data) or 0 :]
+        end = time.monotonic() + 5
+        while data and time.monotonic() < end:
+            select.select([], [self], [], 0.1)
+            try:
+                data = data[super().write(data) or 0 :]
+            except OSError:
+                return  # the board has left: `read` reports that
+        if data:
+            print("\nrun-board: the board does not take its input", file=sys.stderr)
+            sys.exit(124)
 
 
 def open_port(device, deadline, baud=termios.B115200):
@@ -135,8 +144,11 @@ def load(elf, port):
     if done.returncode != 0:
         raise RuntimeError(f"picotool: {(done.stderr or done.stdout).strip()}")
     # The same socket, so `board` now names our device, if any.
-    deadline = time.monotonic() + 10
+    start = time.monotonic()
+    deadline = start + 30
     while board not in devices(CONSOLE):
+        if board in devices(BOOTSEL) and time.monotonic() > start + 3:
+            raise RuntimeError("the image has not appeared on USB, and the board is back in BOOTSEL")
         if time.monotonic() > deadline:
             raise RuntimeError("the image has started but does not appear on USB; what does the LED do?")
         time.sleep(0.02)

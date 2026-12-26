@@ -35,8 +35,9 @@ const SIO_MTIME: usize = 0xD000_01B0;
 pub const RX_IRQ: usize = 46;
 
 /// How long to wait at boot for a program that opens the port, in microseconds.
-/// After that, output still waits in the buffer as long as there is room.
-const BOOT_WAIT: u32 = 3_000_000;
+/// Longer than the 5 s that Linux gives a device to answer, so that it can report
+/// what goes wrong. After that, output still waits in the buffer as long as there is room.
+const BOOT_WAIT: u32 = 25_000_000;
 
 struct Chip;
 
