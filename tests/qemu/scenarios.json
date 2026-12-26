@@ -329,6 +329,23 @@
     ]
   },
   {
+    "name": "pin",
+    "image": "pin",
+    "description": "A pin with nothing connected senses its own output and interrupts. Not for QEMU: there is no such image.",
+    "enabled_by_default": false,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "FAIL",
+      "FAULT",
+      "PANIC"
+    ],
+    "ordered_patterns": [
+      "pin: interrupts: 1000, expected 1000",
+      "pin: pass"
+    ]
+  },
+  {
     "name": "shared-stack",
     "image": "shared_stack",
     "description": "A stack in shared memory harms neither the kernel nor other tasks, and lets no task control another.",

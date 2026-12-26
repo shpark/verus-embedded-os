@@ -12,6 +12,9 @@
 //!   entry, and whether the chip has fixed entries that ours must override
 //! - `FAULT_ADDRESS` for RISC-V: whether `mtval` holds the address of a fault
 //! - `DEVICE`: a device register, which the tests check that tasks cannot reach
+//! - `pin::{NUMBER, IRQ, start, set, is_high, connect_input, take_edge}` on boards with the
+//!   feature `pin`: a pin that nothing is connected to. It is an output and an input at once,
+//!   and interrupts when it rises
 //! - the symbol `board_abort` for RISC-V and arm64: end after a fault while
 //!   reporting a fault
 //!
@@ -32,3 +35,12 @@ pub const TICK_HZ: u64 = 1000;
 #[cfg_attr(board = "esp32c6", path = "esp32c6.rs")]
 mod machine;
 pub use machine::*;
+
+/// Give a pin time to follow its output, and its input time to notice: far longer than
+/// the few cycles that they need.
+#[cfg(feature = "pin")]
+pub fn settle() {
+    for _ in 0..200 {
+        core::hint::spin_loop();
+    }
+}

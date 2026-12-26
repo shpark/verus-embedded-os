@@ -195,6 +195,76 @@ pub mod uart {
     }
 }
 
+pub mod pin {
+    //! GPIO18, which has no part in booting, flash, USB or the console.
+    use super::*;
+    pub const NUMBER: usize = 18;
+    pub const IRQ: usize = 11;
+    const SOURCE: usize = 30;
+    const IO_MUX: usize = 0x6009_0004 + 4 * NUMBER;
+    /// Function 1, the GPIO matrix, with the weakest drive (5 mA) and neither pull.
+    const IO_MUX_MATRIX: u32 = 1 << 12;
+    const IO_MUX_INPUT: u32 = 1 << 9;
+    const GPIO: usize = 0x6009_1000;
+    const OUT_SET: usize = GPIO + 0x08;
+    const OUT_CLEAR: usize = GPIO + 0x0C;
+    const ENABLE_SET: usize = GPIO + 0x24;
+    const IN: usize = GPIO + 0x3C;
+    const STATUS: usize = GPIO + 0x44;
+    const STATUS_CLEAR: usize = GPIO + 0x4C;
+    const CONFIG: usize = GPIO + 0x74 + 4 * NUMBER;
+    const CONFIG_RISING: u32 = 1 << 7;
+    const CONFIG_INTERRUPT: u32 = 1 << 13;
+    const OUTPUT: usize = GPIO + 0x554 + 4 * NUMBER;
+    /// The output is the bit of the GPIO registers, and so is whether it is on.
+    const OUTPUT_GPIO: u32 = 128 | 1 << 9;
+    const BIT: u32 = 1 << NUMBER;
+
+    /// Low, and no edge pending.
+    pub fn start() {
+        // SAFETY: fixed, always-mapped registers of this pin.
+        unsafe {
+            self::set(false);
+            super::set(OUTPUT, OUTPUT_GPIO);
+            super::set(ENABLE_SET, BIT);
+            super::set(IO_MUX, IO_MUX_MATRIX | IO_MUX_INPUT);
+            super::set(CONFIG, CONFIG_RISING);
+            crate::board::settle();
+            take_edge();
+            super::set(CONFIG, CONFIG_RISING | CONFIG_INTERRUPT);
+            irq::route(SOURCE, IRQ);
+        }
+    }
+
+    pub fn set(high: bool) {
+        // SAFETY: changes only this pin.
+        unsafe { super::set(if high { OUT_SET } else { OUT_CLEAR }, BIT) };
+    }
+
+    pub fn is_high() -> bool {
+        // SAFETY: only reads.
+        unsafe { get(IN) & BIT != 0 }
+    }
+
+    /// The output goes on without it.
+    pub fn connect_input(on: bool) {
+        // SAFETY: changes only the pad of this pin.
+        unsafe { super::set(IO_MUX, IO_MUX_MATRIX | if on { IO_MUX_INPUT } else { 0 }) };
+    }
+
+    /// Whether the pin has risen since the last call. This ends the interrupt.
+    pub fn take_edge() -> bool {
+        // SAFETY: clears only what was seen, for this pin.
+        unsafe {
+            let rose = get(STATUS) & BIT != 0;
+            if rose {
+                super::set(STATUS_CLEAR, BIT);
+            }
+            rose
+        }
+    }
+}
+
 mod rmt {
     //! The LED is a WS2812: it takes 24 bits, each a pulse whose length is the value, and
     //! shows them after a pause. The RMT sends its memory as pulses. It repeats them forever,

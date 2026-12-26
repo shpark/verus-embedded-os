@@ -227,6 +227,65 @@ pub fn led(on: bool) {
     unsafe { start_led(on) };
 }
 
+pub mod pin {
+    //! GPIO15, driven through SIO.
+    use super::*;
+    pub const NUMBER: usize = 15;
+    pub const IRQ: usize = 21; // IO_IRQ_BANK0
+    const CTRL: usize = 0x4002_8004 + 8 * NUMBER;
+    const PAD: usize = 0x4003_8004 + 4 * NUMBER;
+    /// Four bits for each pin, eight pins in a register.
+    const RAW: usize = 0x4002_8230 + 4 * (NUMBER / 8);
+    const ENABLE: usize = 0x4002_8248 + 4 * (NUMBER / 8);
+    const ROSE: u32 = 1 << (4 * (NUMBER % 8) + 3);
+    const SIO_GPIO_IN: usize = 0xD000_0004;
+    const BIT: u32 = 1 << NUMBER;
+
+    /// Low, and no edge pending.
+    pub fn start() {
+        // SAFETY: fixed registers, and `init` has ended the reset of these blocks.
+        unsafe {
+            set(false);
+            write(SIO_GPIO_OE_SET, BIT);
+            write(CTRL, FUNCTION_SIO);
+            // The weakest drive (2 mA), and neither pull.
+            write(PAD, PAD_INPUT | PAD_SCHMITT);
+        }
+        crate::board::settle();
+        take_edge();
+        // SAFETY: as above.
+        unsafe { write(ENABLE + SET, ROSE) };
+    }
+
+    pub fn set(high: bool) {
+        // SAFETY: changes only this pin.
+        unsafe { write(if high { SIO_GPIO_OUT_SET } else { SIO_GPIO_OUT_CLR }, BIT) };
+    }
+
+    pub fn is_high() -> bool {
+        // SAFETY: only reads.
+        unsafe { (SIO_GPIO_IN as *const u32).read_volatile() & BIT != 0 }
+    }
+
+    /// The output goes on without it.
+    pub fn connect_input(on: bool) {
+        // SAFETY: changes only the pad of this pin.
+        unsafe { write(PAD + if on { SET } else { CLEAR }, PAD_INPUT) };
+    }
+
+    /// Whether the pin has risen since the last call. This ends the interrupt.
+    pub fn take_edge() -> bool {
+        // SAFETY: clears only what was seen, for this pin.
+        unsafe {
+            let rose = (RAW as *const u32).read_volatile() & ROSE != 0;
+            if rose {
+                write(RAW, ROSE);
+            }
+            rose
+        }
+    }
+}
+
 #[cfg(not(feature = "pico2-usb"))]
 unsafe fn start_uart() {
     write(RESETS_RESET + SET, RESET_UART0); // a debugger may have left it running
