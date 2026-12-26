@@ -24,7 +24,11 @@ _start:                         # the header of a Linux Image
     .ascii "RSC\x05"
     .4byte 0
 1:  csrw sie, zero
-    csrw sstatus, zero          # interrupts masked, no access to pages of tasks, no FPU
+    lla t0, 2f                  # older CPUs have no senvcfg, and trap to the next line
+    csrw stvec, t0
+    csrw 0x10a, zero            # senvcfg: no cache instructions for tasks
+    .balign 4
+2:  csrw sstatus, zero          # interrupts masked, no access to pages of tasks, no FPU
     csrw satp, zero
     lla t0, early_trap
     csrw stvec, t0
