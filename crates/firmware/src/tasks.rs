@@ -28,6 +28,8 @@ const SYS_TICKS: usize = 9;
 const SYS_PUTC: usize = 10;
 const SYS_SHUTDOWN: usize = 11;
 const SYS_LED: usize = 12;
+#[cfg(feature = "clock")]
+const SYS_CLOCK: usize = 13;
 
 pub type Entry = extern "C" fn() -> !;
 
@@ -249,6 +251,11 @@ pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
                     board::led(a != 0);
                     return context(current);
                 }
+                #[cfg(feature = "clock")]
+                SYS_CLOCK => {
+                    arch::set_result(context(current), [0, board::clock::now() as usize]);
+                    return context(current);
+                }
                 SYS_SHUTDOWN => board::exit(a as u16),
                 _ => {
                     let what = "unknown system call";
@@ -342,6 +349,12 @@ pub fn stop() -> ! {
 pub fn shutdown(code: u16) -> ! {
     arch::syscall(SYS_SHUTDOWN, [code as usize, 0, 0]);
     unreachable!()
+}
+
+/// The counter `board::clock`, read inside the call.
+#[cfg(feature = "clock")]
+pub fn clock() -> u32 {
+    arch::syscall(SYS_CLOCK, [0, 0, 0])[1] as u32
 }
 
 /// Switch the LED of the board, if it has one.

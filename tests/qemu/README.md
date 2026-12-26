@@ -82,6 +82,17 @@ BOARD=pico2 scripts/qemu-test.py --runner scripts/run-board.py --jobs 1 \
 The target `riscv32imac-unknown-none-elf` runs on the RISC-V cores of the same chip. Add
 `--scenario isolation-pico2` for the attacks that only this chip has.
 
+### Latency
+
+How long from the alarm of a timer to the task that waits for it; [results](../../docs/ROADMAP.md#1-latency).
+It needs the feature `clock`, here with a release build on the Arm cores of the Pico 2:
+
+```bash
+cargo build --release -p firmware --features pico2-usb,clock --bin latency \
+    --target thumbv8m.main-none-eabi --target-dir target/latency-pico2
+QEMU_TIMEOUT=20 scripts/run-board.py pico2 target/latency-pico2/thumbv8m.main-none-eabi/release/latency
+```
+
 ### Blinky
 
 `blinky` blinks the LED of the board forever, and prints a line for each change. From RAM,

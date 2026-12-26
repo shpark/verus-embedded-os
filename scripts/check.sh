@@ -53,6 +53,11 @@ firmware() {
         kernel_data "target/$b/${targets[0]}/debug/stress" || return 1
         kernel_data "target/$b/thumbv8m.main-none-eabi/debug/stress" || return 1
     done
+    # The only image with the feature `clock`.
+    cargo build -q -p firmware --locked --features esp32c6,clock --bin latency --target "${targets[0]}" \
+        --target-dir target/latency-esp32c6 || return 1
+    cargo build -q -p firmware --locked --features pico2-usb,clock --bin latency --target "${targets[0]}" \
+        --target thumbv8m.main-none-eabi --target-dir target/latency-pico2 || return 1
     for t in "${targets[@]}"; do
         kernel_data "target/$t/debug/stress" || return 1
         kernel_data "target/$t/release/stress" || return 1

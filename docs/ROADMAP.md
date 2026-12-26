@@ -1,6 +1,6 @@
 # Roadmap
 
-Which hardware of the ESP32-C6 and the Pico 2 to use next, and why. Only the check of a pin for step 1 is done.
+Which hardware of the ESP32-C6 and the Pico 2 to use next, and why. Step 1 is done in part, the others are not started.
 What to verify next is a separate question, answered in the
 [plan for the hardware-facing layer](research/hardware-interfaces.md#plan).
 
@@ -12,7 +12,7 @@ built on 2026-11-19.
 
 | | Step | Question that it answers | Size |
 |---|---|---|---|
-| 1 | GPIO interrupt and a second timer | How long from an event to the task that waits for it? | small |
+| 1 | Latency, by a second timer and then a pin | How long from an event to the task that waits for it? | small; the timer is done |
 | 2 | DMA, as an experiment | Does DMA reach memory that the PMP or MPU denies to tasks? | medium |
 | 3 | Watchdog | Can a board recover from a hang by itself? | small |
 | 4 | SPI, looped back | How does a task ask a driver for something? | medium, needs a decision |
@@ -20,26 +20,37 @@ built on 2026-11-19.
 
 ## 1. Latency
 
-A timer interrupt drives a pin, the edge of the pin interrupts, and the handler wakes a task. This uses
-the present hooks `setup` and `interrupts`. The board layer needs a GPIO interrupt and a second
-timer; `kernel-core` stays as it is.
+**Done, for the alarm of a timer:** `src/bin/latency.rs`. The hardware knows when the alarm was due, so no
+software comes before the event. Its handler wakes the most urgent task. [M] Release builds, in
+microseconds, average / maximum:
 
-Measure, each as average and maximum:
+| | ESP32-C6, 40 MHz | Pico 2, Arm, 150 MHz | Pico 2, RISC-V, 150 MHz |
+|---|---|---|---|
+| Event to task, nothing else to do | 24.1 / 38.0 | 5.9 / 10.5 | 5.2 / 9.7 |
+| Event to task, under load | 32.1 / 58.3 | 7.6 / 14.5 | 7.1 / 14.4 |
+| of it: event to handler | 11.9 / 38.3 | 2.7 / 9.5 | 2.6 / 5.8 |
+| of it: handler to task | 20.3 / 35.9 | 4.9 / 9.9 | 4.5 / 9.4 |
+| Two readings of the clock in a row, under load | 6.4 / 22.5 | 1.4 / 6.4 | 1.4 / 6.4 |
+| Event to task in a debug build, under load | 166 / 261 | 42.0 / 80.9 | 34.4 / 68.6 |
 
-- from the timer or pin event to the handler
-- from the handler to the woken task
+- The worst of three runs, each with 3000 alarms at other random times. The two parts need not have their maximum in
+  the same round.
+- Load: three less urgent tasks that make system calls without end. It delays the handler, since an
+  interrupt waits for the kernel entry before it. It hardly changes the way from the handler to the task.
+- The task reads the clock by a system call, whose time is part of the results. Nothing is subtracted.
+- The clock is the timer itself. It counts at 20 MHz on the ESP32-C6, and at 150 MHz on the Pico 2.
+- Our images leave the CPU of the ESP32-C6 at the 40 MHz that the ROM sets. It can run at 160 MHz [?].
+- These are measurements, not bounds: still nothing is proven about timing.
 
-Repeat it while other tasks make system calls, since interrupts wait for a kernel entry to end.
-These are measurements, not bounds: still nothing is proven about timing.
+**Open: from the edge of a pin.** The edge must come from hardware, such as PWM. If a timer handler sets
+the pin, the interrupt waits for that handler to end, and no other task can delay it. No wire is needed:
+a pin senses its own output and interrupts [M]. In `src/bin/pin.rs`, 1000 rises of an open pin gave 1000
+interrupts, in three runs on the ESP32-C6 and on each kind of core of the Pico 2.
 
 | | ESP32-C6 | Pico 2 |
 |---|---|---|
 | Interrupt on an edge | per pin [C6 7.16.1] | per pin, latched until cleared [RP 9.5] |
-| Second timer | one in each of two timer groups, with an alarm [C6 14.1, 14.4.2] | four alarms, an interrupt for each [RP 12.8.3] |
-| A pin senses its own output and interrupts, so no wire is needed | yes [M] | yes, on both kinds of core [M] |
-
-The last line is from `src/bin/pin.rs`: 1000 rises of an open pin gave 1000 interrupts, in three runs
-on the ESP32-C6 and on each kind of core of the Pico 2.
+| Second timer, used above | one in each of two timer groups, with an alarm [C6 14.1, 14.4.2] | four alarms, an interrupt for each [RP 12.8.3] |
 
 ## 2. DMA
 

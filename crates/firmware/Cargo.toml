@@ -19,6 +19,10 @@ required-features = ["pico2"]
 name = "pin"
 required-features = ["pin"]
 
+[[bin]]
+name = "latency"
+required-features = ["clock"]
+
 [dependencies]
 kernel-core = { path = "../kernel-core" }
 
@@ -32,3 +36,6 @@ pico2-usb = ["pico2"]
 esp32c6 = ["pin"]
 # Not a board: those that have the module `board::pin` turn it on.
 pin = []
+# With a board: a fine clock with an alarm, which tasks can read. For measurements only, since
+# such a clock also helps a task to learn from timing what others do.
+clock = []

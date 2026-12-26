@@ -199,6 +199,8 @@ pub fn init() {
         // state too, where the MPU regions of tasks do not count.
         write(ACCESSCTRL_ROM, ACCESSCTRL_PASSWORD | NOT_FOR_NON_SECURE);
 
+        #[cfg(feature = "clock")]
+        clock::init();
         #[cfg(feature = "pico2-usb")]
         uart::start();
         #[cfg(not(feature = "pico2-usb"))]
@@ -225,6 +227,58 @@ pub fn led(on: bool) {
     uart::give_up_led();
     // SAFETY: fixed registers, which only the kernel uses.
     unsafe { start_led(on) };
+}
+
+#[cfg(feature = "clock")]
+pub mod clock {
+    //! TIMER0, counting cycles of the CPU, and its alarm 1.
+    use super::*;
+    pub const HZ: u32 = 150_000_000;
+    pub const IRQ: usize = 1; // TIMER0_IRQ_1
+    const TIMER0: usize = 0x400B_0000;
+    const ALARM1: usize = TIMER0 + 0x14;
+    const NOW: usize = TIMER0 + 0x28;
+    const SOURCE: usize = TIMER0 + 0x38;
+    const RAW: usize = TIMER0 + 0x3C;
+    const ENABLE: usize = TIMER0 + 0x40;
+    const SOURCE_CPU: u32 = 1;
+    const BIT: u32 = 1 << 1;
+    const RESET_TIMER0: u32 = 1 << 23;
+
+    pub(super) unsafe fn init() {
+        write(RESETS_RESET + SET, RESET_TIMER0);
+        end_reset(RESET_TIMER0);
+        write(SOURCE, SOURCE_CPU);
+        write(ENABLE, BIT);
+    }
+
+    pub fn now() -> u32 {
+        // SAFETY: only reads.
+        unsafe { (NOW as *const u32).read_volatile() }
+    }
+
+    /// Interrupt when `now` is `at`. If that has just passed, it takes a whole round.
+    pub fn set_alarm(at: u32) {
+        // SAFETY: changes only this alarm.
+        unsafe { write(ALARM1, at) };
+    }
+
+    /// Whether the alarm has gone off since the last call. This ends the interrupt.
+    pub fn take_alarm() -> bool {
+        // SAFETY: clears only what was seen, for this alarm.
+        unsafe {
+            let due = (RAW as *const u32).read_volatile() & BIT != 0;
+            if due {
+                write(RAW, BIT);
+            }
+            due
+        }
+    }
+
+    /// Only for the kernel.
+    pub fn cpu_hz() -> u32 {
+        HZ
+    }
 }
 
 pub mod pin {

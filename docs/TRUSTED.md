@@ -56,6 +56,8 @@ Not covered:
 - Erratum CPU-863 of the ESP32-C6: a misaligned load from code or constants, followed by a store,
   can count as a fault. It stops the task although it did nothing wrong. Compiled Rust should
   not contain such loads.
+- With the feature `clock`, which only the image `latency` needs, a system call that reads a fine
+  clock. It helps a task to learn from timing what others do.
 - Side channels, and registers of the CPU that a chip leaves open to tasks. On the ESP32-C6
   these are performance counters, two registers for pins, and those of user-level interrupts,
   which the kernel keeps off. Tasks can pass values to each other through them.

@@ -37,6 +37,8 @@ pub fn init() {
         asm!(".set n, 0", ".rept 16", "csrw 0xbc0 + n, zero", ".set n, n + 1", ".endr");
         irq::init();
         uart::init();
+        #[cfg(feature = "clock")]
+        clock::init();
     }
 }
 
@@ -192,6 +194,122 @@ pub mod uart {
             }
             None
         }
+    }
+}
+
+#[cfg(feature = "clock")]
+pub mod clock {
+    //! The timer of group 0, on the crystal divided by 2, which is the least. The group also
+    //! has a watchdog, stopped before, so it is not reset here.
+    use super::*;
+    pub const HZ: u32 = 20_000_000;
+    pub const IRQ: usize = 12;
+    const SOURCE: usize = 51;
+    const GROUP: usize = 0x6000_8000;
+    const CONFIG: usize = GROUP;
+    const LOW: usize = GROUP + 0x04;
+    const HIGH: usize = GROUP + 0x08;
+    const UPDATE: usize = GROUP + 0x0C;
+    const ALARM_LOW: usize = GROUP + 0x10;
+    const ALARM_HIGH: usize = GROUP + 0x14;
+    const LOAD_LOW: usize = GROUP + 0x18;
+    const LOAD_HIGH: usize = GROUP + 0x1C;
+    const LOAD: usize = GROUP + 0x20;
+    const INT_ENABLE: usize = GROUP + 0x70;
+    const INT_RAW: usize = GROUP + 0x74;
+    const INT_CLEAR: usize = GROUP + 0x7C;
+    const PCR_CONF: usize = PCR + 0x3C;
+    const PCR_CLOCK: usize = PCR + 0x40;
+    const PCR_CLOCK_CRYSTAL: u32 = 1 << 22;
+    /// Count up, with the divider 2.
+    const CONFIG_SET_UP: u32 = 1 << 30 | 2 << 13;
+    const CONFIG_RESET_DIVIDER: u32 = 1 << 12;
+    const CONFIG_RUN: u32 = 1 << 31;
+    const CONFIG_ALARM: u32 = 1 << 10;
+    const BIT: u32 = 1;
+
+    pub(super) unsafe fn init() {
+        set(PCR_CONF, CLOCK_ENABLE);
+        set(PCR_CLOCK, PCR_CLOCK_CRYSTAL);
+        set(CONFIG, CONFIG_SET_UP);
+        set(CONFIG, CONFIG_SET_UP | CONFIG_RESET_DIVIDER);
+        set(LOAD_LOW, uptime());
+        set(LOAD_HIGH, 0);
+        set(LOAD, 1);
+        set(CONFIG, CONFIG_SET_UP | CONFIG_RUN);
+        set(INT_CLEAR, BIT);
+        set(INT_ENABLE, BIT);
+        irq::route(SOURCE, IRQ);
+    }
+
+    /// Of the SYSTIMER, which runs since the reset. How long the ROM took to load the image
+    /// differs from run to run, and so `now` does too. 0 if the timer does not answer.
+    unsafe fn uptime() -> u32 {
+        const SYSTIMER_OP: usize = 0x6000_A004;
+        const SYSTIMER_LOW: usize = 0x6000_A044;
+        set(SYSTIMER_OP, 1 << 30);
+        for _ in 0..1000 {
+            if get(SYSTIMER_OP) & 1 << 29 != 0 {
+                return get(SYSTIMER_LOW);
+            }
+        }
+        0
+    }
+
+    unsafe fn read() -> (u32, u32) {
+        set(UPDATE, 1 << 31);
+        while get(UPDATE) != 0 {}
+        (get(LOW), get(HIGH))
+    }
+
+    /// Only for the kernel, whose entries do not overlap: nothing may come between the steps.
+    pub fn now() -> u32 {
+        // SAFETY: only takes a copy of the counter.
+        unsafe { read().0 }
+    }
+
+    /// Interrupt when `now` is `at`. If that has just passed, it takes a whole round.
+    pub fn set_alarm(at: u32) {
+        // SAFETY: changes only this alarm.
+        unsafe {
+            let (low, high) = read();
+            set(ALARM_LOW, at);
+            set(ALARM_HIGH, high + (at < low) as u32);
+            set(CONFIG, CONFIG_SET_UP | CONFIG_RUN | CONFIG_ALARM);
+        }
+    }
+
+    /// Whether the alarm has gone off since the last call. This ends the interrupt.
+    pub fn take_alarm() -> bool {
+        // SAFETY: clears only what was seen, for this alarm.
+        unsafe {
+            let due = get(INT_RAW) & BIT != 0;
+            if due {
+                set(INT_CLEAR, BIT);
+            }
+            due
+        }
+    }
+
+    /// Whatever ran before has set the clock of the CPU, so count its cycles for a
+    /// millisecond. Only for the kernel.
+    pub fn cpu_hz() -> u32 {
+        let (cycles, time);
+        // SAFETY: uses only the performance counter, and puts its settings back.
+        unsafe {
+            let (event, mode): (u32, u32);
+            asm!("csrrwi {}, 0x7e0, 1", "csrrwi {}, 0x7e1, 1", out(reg) event, out(reg) mode);
+            let count = || {
+                let cycles: u32;
+                asm!("csrr {}, 0x7e2", out(reg) cycles);
+                cycles
+            };
+            let (start, first) = (now(), count());
+            while now().wrapping_sub(start) < HZ / 1000 {}
+            (time, cycles) = (now().wrapping_sub(start), count().wrapping_sub(first));
+            asm!("csrw 0x7e0, {}", "csrw 0x7e1, {}", in(reg) event, in(reg) mode);
+        }
+        (cycles as u64 * HZ as u64 / time as u64) as u32
     }
 }
 

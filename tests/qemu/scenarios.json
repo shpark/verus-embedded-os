@@ -346,6 +346,23 @@
     ]
   },
   {
+    "name": "latency",
+    "image": "latency",
+    "description": "Time from the alarm of a timer to the task that waits for it. Not for QEMU: there is no such image.",
+    "enabled_by_default": false,
+    "expected_exit": 0,
+    "timeout": 30,
+    "must_not_contain": [
+      "FAIL",
+      "FAULT",
+      "PANIC"
+    ],
+    "ordered_patterns": [
+      "latency: load: event to task: ",
+      "latency: pass"
+    ]
+  },
+  {
     "name": "shared-stack",
     "image": "shared_stack",
     "description": "A stack in shared memory harms neither the kernel nor other tasks, and lets no task control another.",

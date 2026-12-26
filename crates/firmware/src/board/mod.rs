@@ -15,6 +15,8 @@
 //! - `pin::{NUMBER, IRQ, start, set, is_high, connect_input, take_edge}` on boards with the
 //!   feature `pin`: a pin that nothing is connected to. It is an output and an input at once,
 //!   and interrupts when it rises
+//! - `clock::{HZ, IRQ, now, set_alarm, take_alarm, cpu_hz}` with the feature `clock`: a counter of
+//!   32 bits that wraps around, and an interrupt when it reaches a value
 //! - the symbol `board_abort` for RISC-V and arm64: end after a fault while
 //!   reporting a fault
 //!
@@ -35,6 +37,9 @@ pub const TICK_HZ: u64 = 1000;
 #[cfg_attr(board = "esp32c6", path = "esp32c6.rs")]
 mod machine;
 pub use machine::*;
+
+#[cfg(all(feature = "clock", not(any(board = "pico2", board = "esp32c6"))))]
+compile_error!("this board has no `clock`");
 
 /// Give a pin time to follow its output, and its input time to notice: far longer than
 /// the few cycles that they need.
