@@ -86,9 +86,13 @@ fn received(interrupt: &mut Interrupt) {
 - [beacon](crates/firmware/src/bin/beacon.rs): flashes Morse code. When the transmitter
   crashes, a monitor notices the silence and starts a spare
 
-`blinky` has run on the Pico 2 and the ESP32-C6. The other three have run only in QEMU; they
-build for both boards, but nobody has tried them there. See [Samples](tests/qemu/README.md#samples)
-for how to run them. The other programs in `crates/firmware/src/bin` are tests.
+All four have run in QEMU, on the Pico 2 and on the ESP32-C6. See
+[Samples](tests/qemu/README.md#samples) for how to run them. The other programs in
+`crates/firmware/src/bin` are tests.
+
+![Terminal recording: on the Pico 2, the console sample makes three tasks crash, one after the other, and answers every time that it is still here](docs/figures/console.gif)
+
+`console` on a real Pico 2 ([asciicast](docs/figures/console.cast)); a script typed the commands.
 
 ## Documentation
 

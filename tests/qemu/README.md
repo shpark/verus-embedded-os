@@ -49,6 +49,18 @@ the guest's console once the output since the previous text matches the pattern.
 `scripts/firmware-mutants.py` gives each scenario only 4 seconds. One that should end by itself
 must be faster than that, or it fails there without any planted bug, and every bug seems caught.
 
+## Boot firmware
+
+`QEMU_BOOT` makes `scripts/run-qemu.sh` start an arm64 kernel in the way of a real machine,
+from a Linux Image and at EL2. `image` needs nothing else. `u-boot` and `tf-a` (which starts
+U-Boot) need `scripts/install-boot-firmware.sh` once, and a longer timeout:
+
+```bash
+QEMU_BOOT=tf-a scripts/qemu-test.py --timeout 20 --elf-dir target/aarch64-unknown-none-softfloat/debug
+```
+
+`scripts/check.sh` runs all three. It skips the last two, and says so, if the firmware is missing.
+
 ## Samples
 
 In QEMU, on any of the four targets `riscv32imac-unknown-none-elf`, `riscv64imac-unknown-none-elf`,
@@ -76,22 +88,11 @@ QEMU_STDIN=1 QEMU_TIMEOUT=600 python scripts/run-board.py esp32c6 \
 ```
 
 The same goes for `beacon` and `philosophers`, which need no `QEMU_STDIN`. A line that you type
-is sent when you press Enter, and shows twice: the shell echoes it too. **None of these three
-has run on a board yet**; they were only built for them. For `blinky`, see [Blinky](#blinky).
+is sent when you press Enter, and shows twice: the shell echoes it too. The scenarios of these
+three passed from RAM, in debug builds, on the ESP32-C6 and on both kinds of core of the Pico 2.
+For `blinky`, see [Blinky](#blinky).
 
 In QEMU there is no LED to see. To check that it blinks, type `blink 100` and then `uptime` twice.
-
-## Boot firmware
-
-`QEMU_BOOT` makes `scripts/run-qemu.sh` start an arm64 kernel in the way of a real machine,
-from a Linux Image and at EL2. `image` needs nothing else. `u-boot` and `tf-a` (which starts
-U-Boot) need `scripts/install-boot-firmware.sh` once, and a longer timeout:
-
-```bash
-QEMU_BOOT=tf-a scripts/qemu-test.py --timeout 20 --elf-dir target/aarch64-unknown-none-softfloat/debug
-```
-
-`scripts/check.sh` runs all three. It skips the last two, and says so, if the firmware is missing.
 
 ## On a board
 
