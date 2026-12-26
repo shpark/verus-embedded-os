@@ -76,7 +76,8 @@ task_irq:
 
     .globl resume
 resume:                         // x0 = frame of the task to run
-    adrp x1, __stack_top        // page aligned by the linker script
+    adrp x1, __stack_top
+    add x1, x1, :lo12:__stack_top
     mov sp, x1
     ldp x30, x2, [x0, #240]
     ldr x3, [x0, #256]
@@ -101,8 +102,16 @@ resume:                         // x0 = frame of the task to run
     ldp x0, x1, [x0]
     eret
 
-kernel_trap:
+kernel_trap:                    // SP_EL1 may be the problem, so start afresh
+    adrp x0, __stack_top
+    add x0, x0, :lo12:__stack_top
+    mov sp, x0
+    mrs x0, tpidr_el1           // nonzero: this fault hit the report of another
+    cbnz x0, 1f
+    mov x0, #1
+    msr tpidr_el1, x0
     bl kernel_fault
+1:  b board_abort
 "#
 );
 
@@ -117,8 +126,8 @@ const EC_SVC64: usize = 0x15;
 /// Build the first frame of a task at the top of its stack.
 ///
 /// # Safety
-/// `stack_top` must be the 16-byte aligned end of an unused, writable stack.
-pub unsafe fn init_frame(stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mut Frame {
+/// The two pointers must be the 16-byte aligned ends of an unused, writable stack.
+pub unsafe fn init_frame(_stack_bottom: *mut u8, stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mut Frame {
     let frame = stack_top.cast::<Frame>().sub(1);
     frame.write(Frame { x: [0; 31], elr: entry as usize, spsr: SPSR_EL1T, _pad: 0 });
     frame

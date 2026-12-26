@@ -95,14 +95,14 @@ def _(w):
 
 @figure("frames", "Saved context of a task",
         "Three stacks, higher addresses at the top. RISC-V: 32 words written by the trap handler: general registers, then mepc and mstatus. "
-        "arm64: 34 words written by the handler: x0 to x30, elr, spsr. Armv8-M: 17 words: 8 stacked by hardware, and 9 saved by the handler.",
+        "arm64: 34 words written by the handler: x0 to x30, elr, spsr. Armv8-M: 18 words: 8 stacked by hardware, and 10 saved by the handler.",
         "Each port keeps the whole context on the task's own stack, so a context is one pointer. "
         "Grey: written by the hardware on exception entry. Higher addresses at the top. Not to scale.")
 def _(f):
     h, w = 40, 170
     cols = [("RISC-V", "32 words", [("padding", 0), ("mepc, mstatus", 0), ("s0 to s11", 0), ("t0 to t6, a0 to a7", 0), ("ra, tp", 0)]),
             ("arm64", "34 words", [("padding", 0), ("elr, spsr", 0), ("x19 to x30", 0), ("x8 to x18", 0), ("x0 to x7", 0)]),
-            ("Armv8-M", "17 words", [("pc, xpsr", 1), ("r12, lr", 1), ("r0 to r3", 1), ("exc_return", 0), ("r4 to r11", 0)])]
+            ("Armv8-M", "18 words", [("pc, xpsr", 1), ("r12, lr", 1), ("r0 to r3", 1), ("exc_return", 0), ("psplim, r4 to r11", 0)])]
     for i, (name, size, parts) in enumerate(cols):
         x = i * (w + 50)
         f.text(x + w / 2, -28, name, "middle", "name")

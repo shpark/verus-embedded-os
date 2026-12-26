@@ -46,9 +46,11 @@ _start:
 5:  wfe
     b 5b
 
+    .globl fault_entry
     .type fault_entry, %function
     .thumb_func
 fault_entry:
+    cpsid i
     mov r0, lr
     bl fault
     .ltorg

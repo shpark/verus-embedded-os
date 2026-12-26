@@ -1,6 +1,6 @@
 <svg width="627" height="257" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -48 627 257" role="img" aria-labelledby="frames-t frames-d" xmlns="http://www.w3.org/2000/svg">
 <title id="frames-t">Saved context of a task</title>
-<desc id="frames-d">Three stacks, higher addresses at the top. RISC-V: 32 words written by the trap handler: general registers, then mepc and mstatus. arm64: 34 words written by the handler: x0 to x30, elr, spsr. Armv8-M: 17 words: 8 stacked by hardware, and 9 saved by the handler.</desc>
+<desc id="frames-d">Three stacks, higher addresses at the top. RISC-V: 32 words written by the trap handler: general registers, then mepc and mstatus. arm64: 34 words written by the handler: x0 to x30, elr, spsr. Armv8-M: 18 words: 8 stacked by hardware, and 10 saved by the handler.</desc>
 <style>
 .dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
 .dia .name { font-weight: 600; }                       /* names of blocks and states */
@@ -50,7 +50,7 @@
 <rect class="wave" x="220" y="160" width="170" height="40"/>
 <text x="305" y="185" text-anchor="middle">x0 to x7</text>
 <text class="name" x="525" y="-28" text-anchor="middle">Armv8-M</text>
-<text x="525" y="-10" text-anchor="middle">17 words</text>
+<text x="525" y="-10" text-anchor="middle">18 words</text>
 <rect class="bar" x="440" y="0" width="170" height="40"/>
 <text x="525" y="25" text-anchor="middle">pc, xpsr</text>
 <rect class="bar" x="440" y="40" width="170" height="40"/>
@@ -60,5 +60,5 @@
 <rect class="wave" x="440" y="120" width="170" height="40"/>
 <text x="525" y="145" text-anchor="middle">exc_return</text>
 <rect class="wave" x="440" y="160" width="170" height="40"/>
-<text x="525" y="185" text-anchor="middle">r4 to r11</text>
+<text x="525" y="185" text-anchor="middle">psplim, r4 to r11</text>
 </svg>

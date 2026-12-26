@@ -66,7 +66,8 @@ unsafe fn new_frame(index: usize, entry: Entry) -> *mut Frame {
     for i in 0..CANARY_WORDS {
         stack_bottom(index).add(i).write(CANARY);
     }
-    arch::init_frame(stack_bottom(index).cast::<u8>().add(STACK_SIZE), entry)
+    let bottom = stack_bottom(index).cast::<u8>();
+    arch::init_frame(bottom, bottom.add(STACK_SIZE), entry)
 }
 
 /// Stop if the task has used its whole stack. An overflow has then already
@@ -75,8 +76,18 @@ unsafe fn check_stack(index: usize, frame: *mut Frame) {
     let bottom = stack_bottom(index);
     let intact = (0..CANARY_WORDS).all(|i| bottom.add(i).read_volatile() == CANARY);
     if !intact || (frame as usize) < bottom as usize {
-        panic!("stack overflow in task {index}");
+        stack_overflow();
     }
+    if frame.add(1) as usize > bottom as usize + STACK_SIZE {
+        panic!("stack pointer of task {index} is above its stack");
+    }
+}
+
+/// Report that the running task overflowed its stack. Call only from a trap handler.
+pub fn stack_overflow() -> ! {
+    // SAFETY: only reads the index; trap handlers do not overlap.
+    let index = unsafe { (*TABLE.0.get()).current };
+    panic!("stack overflow in task {index}");
 }
 
 /// Create the tasks and run the scheduler's first choice.

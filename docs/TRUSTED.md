@@ -18,8 +18,9 @@ Not covered:
 - Timing. Nothing is proven about how long a kernel entry takes, or how long a
   task waits for a mutex.
 - Isolation. All tasks run privileged and can corrupt the kernel.
-- Stack overflow. It is detected at the next kernel entry, by checking the
-  lowest words of the stack, and stops the system. By then memory below the
-  stack is already damaged, and an overflow that skips those words is missed.
+- Stack overflow. It stops the system. On Armv8-M the hardware catches it at once.
+  Elsewhere it is detected at the next kernel entry, by checking the lowest words
+  of the stack. By then memory below the stack is already damaged, and an
+  overflow that skips those words is missed.
 - Deadlock. A task cannot wait for itself, but tasks that lock mutexes in a
   cycle wait forever.

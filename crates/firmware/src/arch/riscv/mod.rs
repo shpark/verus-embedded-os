@@ -132,8 +132,8 @@ const CAUSE_ECALL_M: usize = 11;
 /// Build the first frame of a task at the top of its stack.
 ///
 /// # Safety
-/// `stack_top` must be the 16-byte aligned end of an unused, writable stack.
-pub unsafe fn init_frame(stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mut Frame {
+/// The two pointers must be the 16-byte aligned ends of an unused, writable stack.
+pub unsafe fn init_frame(_stack_bottom: *mut u8, stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mut Frame {
     let frame = stack_top.cast::<Frame>().sub(1);
     frame.write(Frame {
         ra: 0,

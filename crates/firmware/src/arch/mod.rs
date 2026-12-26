@@ -1,7 +1,7 @@
 //! CPU architecture layer. Each port provides the same items:
 //!
 //! - `Frame`: a saved context, opaque to the rest of the firmware
-//! - `unsafe fn init_frame(stack_top, entry) -> *mut Frame`: a new task's context
+//! - `unsafe fn init_frame(stack_bottom, stack_top, entry) -> *mut Frame`: a new task's context
 //! - `unsafe fn start(first) -> !`: install the trap vector, start the tick, run `first`
 //! - `fn syscall(number, args) -> [usize; 2]`: enter the kernel from a task
 //! - `unsafe fn set_result(frame, result)`: what `syscall` returns in that task

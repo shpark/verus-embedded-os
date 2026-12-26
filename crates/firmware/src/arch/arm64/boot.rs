@@ -8,7 +8,9 @@ global_asm!(
 _start:
     msr daifset, #0xf
     msr spsel, #1
-    adrp x0, __stack_top        // page aligned by the linker script
+    msr tpidr_el1, xzr          // no fault being reported
+    adrp x0, __stack_top
+    add x0, x0, :lo12:__stack_top
     mov sp, x0
     adrp x0, vectors
     add x0, x0, :lo12:vectors
