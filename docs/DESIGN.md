@@ -1,6 +1,7 @@
 # Design
 
-A fixed set of tasks shares one core. The most urgent ready task runs, and tasks
+Each core has a kernel and a fixed set of tasks of its own, and shares no kernel object with
+another core. What follows is about one core. The most urgent ready task runs, and tasks
 of equal priority take turns at each tick. Tasks synchronise through semaphores,
 mutexes and message queues. Everything is allocated statically.
 
@@ -150,7 +151,8 @@ waiting senders go by priority and not by the time of their call.
 The method is refinement of an abstract state machine, with an inductive invariant.
 Inside the kernel nothing runs concurrently, so no separation logic is needed. The
 proof about contexts uses its central idea by hand: it names the memory that a program
-writes, and all else is unchanged. More cores would need the real thing.
+writes, and all else is unchanged. Several cores each run a kernel of their own, so this
+still holds for each; kernel objects shared between cores would need the real thing.
 
 `scripts/mutants.py` plants bugs in the kernel, one at a time, and checks that
 the proofs reject each one. Some weaken the specification instead: since an event

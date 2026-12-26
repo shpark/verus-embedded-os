@@ -23,12 +23,13 @@ global_asm!(
     bne.w reg_bad
     .endm
 
-    .macro REG_TASK name, seed, counter
+    .macro REG_TASK name, seed
     .globl \name
     .type \name, %function
     .thumb_func
-\name:
+\name:                          @ r0 = where to count
     sub sp, sp, #8
+    str r0, [sp, #4]
     mov r0, sp                  @ keep sp in memory to check it too
     str r0, [sp]
     EACH_REG FILL, \seed
@@ -36,8 +37,7 @@ global_asm!(
     ldr lr, [sp]
     cmp sp, lr
     bne.w reg_bad
-    movw r12, #:lower16:\counter    @ count one loop, then refill r12
-    movt r12, #:upper16:\counter
+    ldr r12, [sp, #4]           @ count one loop, then refill r12
     ldr lr, [r12]
     add lr, lr, #1
     str lr, [r12]
@@ -46,8 +46,8 @@ global_asm!(
     .endm
 
     .section .text.selftest, "ax", %progbits
-    REG_TASK reg_task_a, {seed_a}, REG_LOOPS_A
-    REG_TASK reg_task_b, {seed_b}, REG_LOOPS_B
+    REG_TASK reg_task_a, {seed_a}
+    REG_TASK reg_task_b, {seed_b}
 reg_bad:
     udf #0
     b reg_bad

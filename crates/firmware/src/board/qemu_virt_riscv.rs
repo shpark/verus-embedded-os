@@ -1,8 +1,11 @@
 //! QEMU `virt` for RV32 and RV64: NS16550A UART, PLIC, CLINT timer, test finisher.
+pub const CORES: usize = 4;
+
 const UART_THR: *mut u8 = 0x1000_0000 as *mut u8;
 const UART_LSR: *const u8 = 0x1000_0005 as *const u8;
 const LSR_THR_EMPTY: u8 = 1 << 5;
 // CLINT
+pub const MSIP: usize = 0x0200_0000;
 const MTIMECMP: usize = 0x0200_4000;
 const MTIME: usize = 0x0200_BFF8;
 const MTIME_HZ: u64 = 10_000_000;
@@ -76,14 +79,14 @@ pub mod uart {
 }
 
 pub mod irq {
-    //! PLIC, context 0: hart 0 in M-mode.
+    //! PLIC, context 0: hart 0 in M-mode. No other hart gets device interrupts.
     const PRIORITY: *mut u32 = 0x0C00_0000 as *mut u32;
     const ENABLE: *mut u32 = 0x0C00_2000 as *mut u32;
     const THRESHOLD: *mut u32 = 0x0C20_0000 as *mut u32;
     const CLAIM: *mut u32 = 0x0C20_0004 as *mut u32;
 
     /// # Safety
-    /// Call only before the first task runs, with interrupts off.
+    /// Call only on core 0, before its first task runs, with interrupts off.
     pub unsafe fn enable(line: usize) {
         assert!((1..=95).contains(&line), "no interrupt line {line}");
         PRIORITY.add(line).write_volatile(1);

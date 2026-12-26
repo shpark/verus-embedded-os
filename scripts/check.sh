@@ -38,6 +38,15 @@ kernel_data() {
     echo "FAIL: $1: kernel variables outside of .bss.kernel:"; echo "$bad"; return 1
 }
 
+test_target() {
+    local profile
+    for profile in debug release; do
+        scripts/qemu-test.py --elf-dir "target/$1/$profile" || return 1
+        # The machine of thumbv8m has one core.
+        [[ $1 = thumb* ]] || scripts/qemu-test.py --suite tests/qemu/smp.json --elf-dir "target/$1/$profile" || return 1
+    done
+}
+
 # Build every target in one cargo run, then test them in parallel. Both profiles
 # are tested: optimization can expose mistakes in assembly and volatile accesses.
 firmware() {
@@ -68,8 +77,7 @@ firmware() {
     for t in "${targets[@]}"; do
         kernel_data "target/$t/debug/stress" || return 1
         kernel_data "target/$t/release/stress" || return 1
-        { scripts/qemu-test.py --elf-dir "target/$t/debug" && scripts/qemu-test.py --elf-dir "target/$t/release"
-        } >"$logs/$t" 2>&1 & pids+=($!)
+        test_target "$t" >"$logs/$t" 2>&1 & pids+=($!)
     done
     # The only run of the sample that never ends.
     scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" --scenario blinky || rc=1
@@ -78,7 +86,7 @@ firmware() {
     QEMU_CPU=small scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" >"$logs/small-rv32" 2>&1 & pids+=($!)
     # The standard ways to boot: name, ELFs, firmware, QEMU_BOOT.
     local arm64="target/${targets[2]}/debug" boot name elfs needs how
-    for boot in "arm64-image $arm64 - image" "arm64-u-boot $arm64 u-boot-arm64.bin u-boot" \
+    for boot in "arm64-el1 $arm64 - el1" "arm64-el1-release ${arm64%debug}release - el1" "arm64-image $arm64 - image" "arm64-u-boot $arm64 u-boot-arm64.bin u-boot" \
         "arm64-tf-a $arm64 tf-a-u-boot-arm64.bin tf-a" "rv64-sbi $sbi/debug opensbi-rv64.bin" \
         "rv64-sbi-release $sbi/release opensbi-rv64.bin" "rv64-u-boot $sbi/debug u-boot-rv64.bin u-boot"; do
         read -r name elfs needs how <<<"$boot"
@@ -88,7 +96,13 @@ firmware() {
             continue
         fi
         # The firmware takes its time before the kernel starts.
-        QEMU_BOOT=$how scripts/qemu-test.py ${how:+--timeout 20} --elf-dir "$elfs" >"$logs/$name" 2>&1 & pids+=($!)
+        { QEMU_BOOT=$how scripts/qemu-test.py ${how:+--timeout 20} --elf-dir "$elfs" &&
+            case $name in
+                # Kernels for S-mode, or entered at EL1, run on one core.
+                rv64-* | arm64-el1*) ;;
+                *) QEMU_BOOT=$how scripts/qemu-test.py --timeout 30 --suite tests/qemu/smp.json --elf-dir "$elfs" ;;
+            esac
+        } >"$logs/$name" 2>&1 & pids+=($!)
     done
     for t in "${!targets[@]}"; do
         wait "${pids[$t]}" || rc=1

@@ -14,6 +14,7 @@ SECTIONS
     . = ALIGN(4K);
   } > CODE
 }
+__cores = 1;
 INCLUDE sections.ld
 /* For the header in arch/riscv_s/boot.rs, which must come first. */
 __image_size = __app_end - __image_start;

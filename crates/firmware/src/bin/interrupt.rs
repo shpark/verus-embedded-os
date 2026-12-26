@@ -20,14 +20,14 @@ static ARRIVED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static DROPPED: AtomicU32 = AtomicU32::new(0);
 
 firmware::app!(
-    tasks: [(3, driver), (2, counter), (1, selftest::task_a), (1, selftest::task_b)],
+    tasks: [(3, driver), (2, counter), (1, selftest::task_a::<0>), (1, selftest::task_b::<0>)],
     interrupts: [(uart::RX_IRQ, receive)],
     setup: uart::listen,
 );
 
 fn receive(interrupt: &mut Interrupt) {
     while let Some(byte) = uart::read() {
-        let (a, b) = selftest::loops();
+        let (a, b) = selftest::loops(0);
         ARRIVED[0].store(a, Relaxed);
         ARRIVED[1].store(b, Relaxed);
         if interrupt.send(&BYTES, byte as usize).is_err() {
@@ -48,7 +48,7 @@ extern "C" fn driver() -> ! {
         let byte = BYTES.receive().unwrap() as u8;
         // The interrupt itself switched to this task, not the next tick.
         let arrived = (ARRIVED[0].load(Relaxed), ARRIVED[1].load(Relaxed));
-        assert_eq!(arrived, selftest::loops(), "a less urgent task ran first");
+        assert_eq!(arrived, selftest::loops(0), "a less urgent task ran first");
         if byte != b'\n' {
             line[len] = byte;
             len += 1;
@@ -63,7 +63,7 @@ extern "C" fn driver() -> ! {
     }
     assert_eq!(DROPPED.load(Relaxed), 0);
     // Wait for the register tests to get some time.
-    while selftest::loops().0 == 0 || selftest::loops().1 == 0 {
+    while selftest::loops(0).0 == 0 || selftest::loops(0).1 == 0 {
         tasks::sleep(1);
     }
     println!("interrupt: pass");

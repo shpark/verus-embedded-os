@@ -1,7 +1,8 @@
 //! Glue between the architecture layer and the verified kernel: memory of the
 //! tasks, kernel entries, and system calls.
 use crate::arch::{self, Context};
-use crate::board::{self, irq};
+use crate::board::{self, irq, CORES};
+use crate::console::Here;
 use crate::sync::{Error, Queue, Semaphore};
 use crate::App;
 use core::cell::UnsafeCell;
@@ -49,13 +50,15 @@ struct System {
     dispatcher: Dispatcher,
     layout: Layout,
     interrupts: &'static [(usize, Handler)],
-    /// Ticks since boot. Wraps around.
+    /// Ticks since this core started. Wraps around.
     ticks: u32,
 }
 
-/// Data touched only by boot code and trap handlers, which never overlap.
+/// An element for each core, touched only by the boot code and the trap handlers of
+/// that core, which never overlap.
 struct KernelCell<T>(UnsafeCell<MaybeUninit<T>>);
-// SAFETY: single core, and every access runs with interrupts masked.
+// SAFETY: a core accesses only its own element, with interrupts masked. It gets there
+// by raw pointers, so no reference ever covers the element of another core.
 unsafe impl<T> Sync for KernelCell<T> {}
 
 impl<T> KernelCell<T> {
@@ -70,11 +73,11 @@ impl<T> KernelCell<T> {
 // The linker script puts sections named `.bss.kernel` and `.bss.stacks` where
 // tasks have no access. Every variable of the kernel must be in one of them.
 #[link_section = ".bss.stacks"]
-static STACKS: KernelCell<[Stack; MAX_TASKS]> = KernelCell::new();
+static STACKS: KernelCell<[[Stack; MAX_TASKS]; CORES]> = KernelCell::new();
 #[link_section = ".bss.kernel"]
-static CONTEXTS: KernelCell<[Context; MAX_TASKS]> = KernelCell::new();
+static CONTEXTS: KernelCell<[[Context; MAX_TASKS]; CORES]> = KernelCell::new();
 #[link_section = ".bss.kernel"]
-static SYSTEM: KernelCell<System> = KernelCell::new();
+static SYSTEM: KernelCell<[System; CORES]> = KernelCell::new();
 
 extern "C" fn idle() -> ! {
     loop {
@@ -82,10 +85,19 @@ extern "C" fn idle() -> ! {
     }
 }
 
-fn context(index: usize) -> *mut Context {
-    CONTEXTS.get().cast::<Context>().wrapping_add(index)
+impl<T> KernelCell<[T; CORES]> {
+    /// The element of the executing core.
+    fn own(&self) -> *mut T {
+        self.get().cast::<T>().wrapping_add(arch::core())
+    }
 }
 
+fn context(index: usize) -> *mut Context {
+    CONTEXTS.own().cast::<Context>().wrapping_add(index)
+}
+
+/// The stacks and contexts are those of the executing core. Those of the others are
+/// in the same two sections, which no region of a task but its stack is in.
 fn layout() -> Layout {
     extern "C" {
         static __text_start: u8;
@@ -98,8 +110,8 @@ fn layout() -> Layout {
         static __kernel_end: u8;
     }
     let range = |start: *const u8, end: *const u8| Range { start: start as usize, end: end as usize };
-    let stacks = STACKS.get() as usize;
-    let contexts = CONTEXTS.get() as usize;
+    let stacks = STACKS.own() as usize;
+    let contexts = CONTEXTS.own() as usize;
     Layout {
             text: range(&raw const __text_start, &raw const __text_end),
             rodata: range(&raw const __rodata_start, &raw const __rodata_end),
@@ -113,10 +125,11 @@ fn layout() -> Layout {
         }
 }
 
-/// Create the tasks and run the scheduler's first choice.
+/// Create the tasks of the executing core and run the scheduler's first choice.
+/// `app.cores` is not for this function.
 ///
 /// # Safety
-/// Call once from boot code, with interrupts off.
+/// Call once on each core, from boot code, with interrupts off.
 pub(crate) unsafe fn run(app: &App) -> ! {
     let layout = layout();
     assert!(layout.check(), "bad memory layout");
@@ -138,7 +151,7 @@ pub(crate) unsafe fn run(app: &App) -> ! {
         irq::enable(line);
     }
     let (dispatcher, first) = Dispatcher::new(kernel);
-    SYSTEM.get().write(System { dispatcher, layout, interrupts: app.interrupts, ticks: 0 });
+    SYSTEM.own().write(System { dispatcher, layout, interrupts: app.interrupts, ticks: 0 });
     arch::start(context(first.index), &layout.regions(first.index))
 }
 
@@ -195,7 +208,7 @@ impl Interrupt<'_> {
 /// # Safety
 /// Call only from the trap handler, before `kernel_entry`.
 pub unsafe fn interrupted() -> *mut Context {
-    context((*SYSTEM.get()).dispatcher.current().index)
+    context((*SYSTEM.own()).dispatcher.current().index)
 }
 
 /// The stack of that task.
@@ -203,7 +216,7 @@ pub unsafe fn interrupted() -> *mut Context {
 /// # Safety
 /// As for `interrupted`.
 pub unsafe fn running_stack() -> Range {
-    let system = &*SYSTEM.get();
+    let system = &*SYSTEM.own();
     system.layout.stack(system.dispatcher.current().index)
 }
 
@@ -213,7 +226,7 @@ pub unsafe fn running_stack() -> Range {
 /// # Safety
 /// Call only from the trap handler, with interrupts masked.
 pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
-    let system = &mut *SYSTEM.get();
+    let system = &mut *SYSTEM.own();
     let dispatcher = &mut system.dispatcher;
     let current = dispatcher.current().index;
     match why {
@@ -248,7 +261,7 @@ pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
                     return context(current);
                 }
                 SYS_PUTC => {
-                    arch::set_result(context(current), [0, board::putc(a as u8) as usize]);
+                    arch::set_result(context(current), [0, crate::console::putc(a as u8) as usize]);
                     return context(current);
                 }
                 SYS_LED => {
@@ -313,8 +326,8 @@ fn report(task: usize, layout: Layout, fault: Fault) {
     let what = if overflow { "stack overflow at" } else { what };
     assert!(task != IDLE, "fault in the idle task: {what}, pc={pc:#x}, address={address:x?}");
     match address {
-        Some(address) => crate::println!("FAULT: task {task} stopped: {what} {address:#x}, pc={pc:#x}"),
-        None => crate::println!("FAULT: task {task} stopped: {what}, pc={pc:#x}"),
+        Some(address) => crate::println!("FAULT: task {task}{Here} stopped: {what} {address:#x}, pc={pc:#x}"),
+        None => crate::println!("FAULT: task {task}{Here} stopped: {what}, pc={pc:#x}"),
     }
 }
 
@@ -327,7 +340,7 @@ pub(crate) fn call(number: usize, a: usize, b: usize, limit: u32) -> Result<usiz
     }
 }
 
-/// Ticks since boot. Wraps around.
+/// Ticks since this core started. Wraps around.
 pub fn ticks() -> u32 {
     arch::syscall(SYS_TICKS, [0, 0, 0])[1] as u32
 }
@@ -349,7 +362,7 @@ pub fn stop() -> ! {
     unreachable!()
 }
 
-/// Stop the whole system.
+/// Stop the whole system, with all cores.
 pub fn shutdown(code: u16) -> ! {
     arch::syscall(SYS_SHUTDOWN, [code as usize, 0, 0]);
     unreachable!()

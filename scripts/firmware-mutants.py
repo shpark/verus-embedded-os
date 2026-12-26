@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 JOBS = int(os.environ.get("MUTANT_JOBS", min(6, (os.cpu_count() or 4) // 4 or 1)))
 RV32, RV64 = "riscv32imac-unknown-none-elf", "riscv64imac-unknown-none-elf"
 SMALL = "small " + RV32 # run with QEMU_CPU=small
+SMP = "smp " # run tests/qemu/smp.json instead
 ARM64, V8M = "aarch64-unknown-none-softfloat", "thumbv8m.main-none-eabi"
 SBI = "sbi " + RV64 # built for S-mode, with the feature qemu_virt_sbi
 IMAGE = "image " + ARM64 # run with QEMU_BOOT=image
@@ -49,7 +50,19 @@ MUTANTS = {
     "v8m-current-not-updated": (V8M, "arch/armv8m/mod.rs", "    CURRENT = kernel_entry(why);\n    CURRENT\n", "    kernel_entry(why)\n"),
     "v8m-kernel-stack-unlimited": (V8M, "arch/armv8m/boot.rs", "    msr msplim, r0\n", ""),
     "v8m-report-on-full-stack": (V8M, "arch/armv8m/boot.rs", "    ldr r0, =__stack_top\n    msr msp, r0\n", ""),
+    "smp-riscv-one-instance": (SMP + RV64, "tasks.rs", "cast::<T>().wrapping_add(arch::core())", "cast::<T>()"),
+    "smp-arm64-one-instance": (SMP + ARM64, "tasks.rs", "cast::<T>().wrapping_add(arch::core())", "cast::<T>()"),
+    "smp-riscv-one-stack": (SMP + RV64, "arch/riscv/mod.rs", "    sub sp, sp, t0\n", ""),
+    "smp-arm64-one-stack": (SMP + ARM64, "arch/arm64/boot.rs", "sub x0, x0, x1, lsl", "sub x0, x0, xzr, lsl"),
+    "smp-riscv-one-timer": (SMP + RV32, "board/mtimer.rs", "wrapping_add(2 * crate::arch::core())", "wrapping_add(0)"),
+    "smp-arm64-one-table": (SMP + ARM64, "arch/arm64/mmu.rs", ".wrapping_add(super::core())", ""),
+    "smp-arm64-one-grant": (SMP + ARM64, "arch/arm64/mod.rs", "cast::<Range>().wrapping_add(core())", "cast::<Range>()"),
+    "smp-riscv-no-lock": (SMP + RV64, "console.rs", "if CORES == 1 {\n        return board::putc(byte);", "if true {\n        return board::putc(byte);"),
+    "smp-arm64-no-lock": (SMP + ARM64, "console.rs", "if CORES == 1 {\n        return board::putc(byte);", "if true {\n        return board::putc(byte);"),
+    "smp-riscv-no-seize": (SMP + RV64, "console.rs", "if CORES == 1 {\n        return;", "if true {\n        return;"),
+    "smp-arm64-no-seize": (SMP + ARM64, "console.rs", "if CORES == 1 {\n        return;", "if true {\n        return;"),
     "v8m-breakpoint-fatal": (V8M, "arch/armv8m/boot.rs", "    .word fault_entry           @ NMI\n    .rept 5 ", "    .word fault_entry           @ NMI\n    .word fault_entry\n    .rept 4 "),
+    "smp-arm64-stays-at-el2": (SMP + ARM64, "arch/arm64/boot.rs", "start_secondary:\n    msr daifset, #0xf\n    LEAVE_EL2\n", "start_secondary:\n    msr daifset, #0xf\n"),
     "arm64-stays-at-el2": (IMAGE, "arch/arm64/boot.rs", "    mov x0, #0x3c5 ", "    mov x0, #0x3c9 "),
     "arm64-el1-is-aarch32": (IMAGE, "arch/arm64/boot.rs", "    mov x0, #(1 << 31) ", "    mov x0, #0 "),
     "arm64-stage-2-on": (IMAGE, "arch/arm64/boot.rs", "    msr hcr_el2, x0\n", "    orr x0, x0, #1\n    msr hcr_el2, x0\n"),
@@ -79,12 +92,13 @@ def run(name, base):
     path.write_text(text.replace(old, new))
     env = dict(os.environ, CARGO_BUILD_JOBS="4", CARGO_TARGET_DIR=str(tree / "target"), QEMU_CPU="small" if mode == "small" else "",
                QEMU_BOOT="image" if mode == "image" else "")
+    suite = ["--suite", "tests/qemu/smp.json"] if mode == "smp" else []
     features = ["--features", "qemu_virt_sbi"] if mode == "sbi" else []
     build = subprocess.run(["cargo", "build", "-q", "-p", "firmware", "--locked", "--target", target, *features],
                            cwd=tree, env=env, capture_output=True, text=True)
     if build.returncode:
         return False, "BROKEN MUTANT: does not build: " + build.stderr[:300]
-    test = subprocess.run(["scripts/qemu-test.py", "--timeout", "4", "--elf-dir", str(tree / "target" / target / "debug")],
+    test = subprocess.run(["scripts/qemu-test.py", *suite, "--timeout", "4", "--elf-dir", str(tree / "target" / target / "debug")],
                           cwd=tree, env=env, capture_output=True, text=True)
     failed = [l.split()[1] for l in test.stdout.splitlines() if l.startswith("[FAIL")]
     shutil.rmtree(tree)

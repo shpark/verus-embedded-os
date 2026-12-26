@@ -6,6 +6,8 @@ pub use semihosting::{exit, exit as crash};
 mod nvic;
 pub use nvic::{irq, timer};
 
+pub const CORES: usize = 1;
+
 const UART_DATA: *mut u32 = 0x5020_0000 as *mut u32;
 const UART_STATE: *const u32 = 0x5020_0004 as *const u32;
 const UART_CTRL: *mut u32 = 0x5020_0008 as *mut u32;

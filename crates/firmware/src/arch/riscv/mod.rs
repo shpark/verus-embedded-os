@@ -4,8 +4,9 @@
 //! `mscratch` points to the save area of the running task, and is 0 while the
 //! kernel runs, so a fault in the kernel is recognised. Hardware keeps
 //! interrupts masked until `mret`, so a kernel entry is never preempted. PMP
-//! limits what tasks can access; it does not apply to M-mode.
-use crate::board::{irq, pmp, timer, FAULT_ADDRESS};
+//! limits what tasks can access; it does not apply to M-mode. Core n is hart n, and
+//! all these registers are per hart.
+use crate::board::{irq, pmp, timer, CORES, FAULT_ADDRESS, MSIP};
 use crate::tasks::{interrupted, kernel_entry, running_stack, serve, Entered, Fault};
 use core::arch::asm;
 use kernel_core::context::{PC, SAVE_AREA, STATUS};
@@ -31,6 +32,15 @@ const A7: usize = 17;
 
 trap_asm!(
     r#"
+    .macro KERNEL_STACK         # sp = the top of this hart's kernel stack; changes t0
+    la sp, __stack_top
+    .if {cores} > 1
+    csrr t0, mhartid
+    slli t0, t0, {stack_shift}
+    sub sp, sp, t0
+    .endif
+    .endm
+
     .section .text.trap, "ax", @progbits
     .balign 256                 # some chips have only vectored mode
 trap_vector:                    # exceptions enter at the first, interrupt n at the nth
@@ -52,7 +62,7 @@ trap_entry:
     .option norelax
     la gp, __global_pointer$    # the task may have changed it
     .option pop
-    la sp, __stack_top
+    KERNEL_STACK
     call handle_trap
     .globl resume
 resume:                         # a0 = save area of the task to run
@@ -70,17 +80,43 @@ resume:                         # a0 = save area of the task to run
     .option norelax
     la gp, __global_pointer$
     .option pop
-    la sp, __stack_top          # sp may be the problem, so start afresh
+    KERNEL_STACK                # sp may be the problem, so start afresh
     la t0, early_trap           # a second fault just exits
     csrw mtvec, t0
     call kernel_fault
+    .purgem KERNEL_STACK
 "#,
     atomics = const cfg!(target_feature = "a") as usize,
+    cores = const CORES,
+    stack_shift = const super::KERNEL_STACK_SIZE.ilog2(),
 );
 
 extern "C" {
     fn trap_vector();
     fn resume(context: *mut Context) -> !;
+}
+
+pub fn core() -> usize {
+    if CORES == 1 {
+        return 0;
+    }
+    let hart;
+    // SAFETY: only reads a constant CSR.
+    unsafe { asm!("csrr {}, mhartid", out(reg) hart, options(nomem, nostack, preserves_flags)) };
+    hart
+}
+
+/// # Safety
+/// Call only on core 0, once for each other core below `CORES`, before `start`.
+pub unsafe fn start_core(core: usize) {
+    const PATIENCE: usize = 10_000_000;
+    let msip = MSIP as *mut u32;
+    asm!("fence"); // the new core sees what this one wrote
+    msip.add(core).write_volatile(1);
+    // It answers with the software interrupt of this core, which is never enabled.
+    let answered = (0..PATIENCE).any(|_| msip.read_volatile() != 0);
+    assert!(answered, "core {core} does not start");
+    msip.write_volatile(0);
 }
 
 const MSTATUS_MPP_M: usize = 0b11 << 11;
@@ -146,7 +182,7 @@ pub unsafe fn grant_stack(stack: Range) {
 }
 
 /// # Safety
-/// Call once, with interrupts off, and with a context from `init_context`.
+/// Call once on each core, with interrupts off, and with a context from `init_context`.
 pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
     protect(regions);
     timer::start();

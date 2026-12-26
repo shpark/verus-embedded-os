@@ -11,6 +11,8 @@ const RESET: u32 = 1 << 1;
 /// drops writes from U-mode without a trap, but only the PMP keeps tasks away from this.
 pub const DEVICE: usize = irq::CONTROLLER;
 pub const FAULT_ADDRESS: bool = true;
+pub const CORES: usize = 1;
+pub const MSIP: usize = 0;
 
 pub mod pmp {
     pub const READ_WRITE_EXECUTE: [u8; 3] = [1, 2, 4];

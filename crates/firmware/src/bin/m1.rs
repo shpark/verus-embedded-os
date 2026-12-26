@@ -18,8 +18,8 @@ firmware::app!(
     tasks: [
     (3, high),
     (2, low),
-    (1, selftest::task_a),
-    (1, selftest::task_b),
+    (1, selftest::task_a::<0>),
+    (1, selftest::task_b::<0>),
     (1, monitor),
     ]
 );
@@ -68,7 +68,7 @@ extern "C" fn monitor() -> ! {
     // Wait for progress too: after a host stall, many ticks can arrive at once.
     // A task that never runs shows up as a timeout.
     loop {
-        let (a, b) = selftest::loops();
+        let (a, b) = selftest::loops(0);
         if tasks::ticks().wrapping_sub(start) >= SWITCH_TEST_TICKS && a > 0 && b > 0 {
             break;
         }

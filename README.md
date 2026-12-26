@@ -2,7 +2,9 @@
 
 A small preemptive RTOS kernel in Rust whose core is verified with
 [Verus](https://github.com/verus-lang/verus). It runs on RV32, RV64, arm64 and
-Armv8-M in QEMU, and on the ESP32-C6 and the Raspberry Pi Pico 2, on one core.
+Armv8-M in QEMU, and on the ESP32-C6 and the Raspberry Pi Pico 2. On the QEMU `virt`
+machines (RV32, RV64 and arm64) it runs on 4 cores, each with a kernel and tasks of its own;
+elsewhere on one.
 
 - Fixed-priority scheduling, round-robin within a priority
 - Sleep, counting semaphores, message queues, and mutexes with priority inheritance
@@ -66,6 +68,16 @@ fn received(interrupt: &mut Interrupt) {
         let _ = interrupt.send(&EVENTS, byte as usize); // refused if the queue is full
     }
 }
+```
+
+On a machine with several cores, `cores` lists the tasks of cores 1, 2, ... Their kernel objects
+are their own, so tasks of different cores can share only atomics:
+
+```rust
+firmware::app!(
+    tasks: [(1, zero)],
+    cores: [{ tasks: [(1, one)] }, { tasks: [(1, two)], semaphores: [(0, 1)] }],
+);
 ```
 
 ## Samples

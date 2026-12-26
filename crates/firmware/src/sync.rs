@@ -1,4 +1,5 @@
 //! Kernel objects for tasks. Each names an object of the verified kernel by index.
+//! Every core has its own kernel, so an index names a different object on each core.
 //!
 //! Calls that can block come in three forms: plain ones wait for as long as it
 //! takes, `*_within` gives up at the `ticks`th tick from now, and `try_*` does
@@ -86,12 +87,15 @@ pub struct Mutex<T> {
 }
 
 // SAFETY: at most one task at a time holds the mutex: `kernel_core::theorems`
-// proves `lock_outcome`, `lock_wait_outcome` and `mutual_exclusion`.
+// proves `lock_outcome`, `lock_wait_outcome` and `mutual_exclusion` for one kernel,
+// and by the contract of `new` only tasks of one core, so of one kernel, use it.
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
     /// # Safety
-    /// No other `Mutex` may use this index.
+    /// Only tasks of one core may use this `Mutex`: another core would lock an object
+    /// of its own kernel, and exclude nobody. No other `Mutex` of that core may use this
+    /// index.
     pub const unsafe fn new(index: usize, data: T) -> Self {
         Mutex { index, data: UnsafeCell::new(data) }
     }

@@ -17,10 +17,10 @@ Ask a file's owner before editing it. Change this document before changing a sha
 | `kernel-core` | Verified kernel state and transitions | nothing |
 | `firmware/src/tasks.rs` | Stacks, contexts, system calls | `kernel-core`, `arch` |
 | `firmware/src/arch/<family>` | Boot, traps, context switch | `board` |
-| `firmware/src/board/<machine>` | Console, timer, interrupt controller, LED, exit | nothing |
+| `firmware/src/board/<machine>` | Console, timer, interrupt controller, LED, exit | `arch::core` alone |
 
 The contracts are at the top of `arch/mod.rs` and `board/mod.rs`. To add a board, write
-`board/<name>.rs` and `link/<name>.ld` with its memory, and list the name in `build.rs`, in
+`board/<name>.rs` and `link/<name>.ld` with its memory and `__cores`, and list the name in `build.rs`, in
 `board/mod.rs` and as a feature in `Cargo.toml`. Without such a feature, the board is the
 QEMU machine for the target. Build each board with its own `--target-dir`, since boards can
 share a target. A new CPU family also needs a module in `arch/`, and its target in
@@ -41,7 +41,9 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
 
 ## Execution model
 
-- One core. The kernel runs with interrupts masked, so each kernel entry is one
+- Each core runs its own instance of the kernel, with its own tasks, semaphores, mutexes, queues, ticks and idle task. No kernel object is shared: tasks of different cores share only the application's variables, which must be atomics. A `Mutex` is for tasks of one core.
+- `board::CORES` is 4 on the QEMU `virt` machines and 1 elsewhere. An application lists the tasks of cores 1, 2, ... in the `cores` clause of `app!`; core 0 starts those cores and leaves the others off. Device interrupts go to core 0.
+- On its core, the kernel runs with interrupts masked, so each kernel entry is one
   atomic transition: `(state, event) -> (state, next task)`.
 - On Armv8-M, SVCall, SysTick and device interrupts share one priority to keep this true. Faults come first, but only a task can cause one and go on. PendSV is not used.
 - Tasks run unprivileged; only the idle task does not. A variable of the kernel must be in `.bss.kernel`.
@@ -81,7 +83,8 @@ block carry a `Limit`: `None`, or a number of ticks. See [DESIGN.md](DESIGN.md) 
 ## Workflow
 
 - One branch and git worktree per agent; `main` only receives reviewed work.
-- `scripts/check.sh` must pass before merging. After changing `kernel-core`, run
+- `scripts/check.sh` must pass before merging. Tests that need several cores are in
+  `tests/qemu/smp.json`. After changing `kernel-core`, run
   `scripts/mutants.py` too, and add a mutant for each new property. After changing
   `firmware`, run `scripts/firmware-mutants.py`.
 - A change to `spec.rs` or to the statement of a theorem says why in its commit message.

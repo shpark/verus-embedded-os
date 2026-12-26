@@ -56,7 +56,8 @@ OpenSBI starts the RV64 kernel for S-mode, which has the feature `qemu_virt_sbi`
 
 `QEMU_BOOT` makes `scripts/run-qemu.sh` start a kernel from a Linux Image, in the way of a real
 machine: `u-boot` on arm64 and on RV64 in S-mode, and on arm64 also `tf-a`, which starts U-Boot,
-and `image`, for which QEMU is enough. arm64 kernels then start at EL2. Firmware needs a
+and `image`, for which QEMU is enough. arm64 kernels start at EL2, with 4 cores, also without
+`QEMU_BOOT`. `QEMU_BOOT=el1` starts one at EL1, on one core. Firmware needs a
 longer timeout:
 
 ```bash
@@ -97,6 +98,22 @@ three passed from RAM, in debug builds, on the ESP32-C6 and on both kinds of cor
 For `blinky`, see [Blinky](#blinky).
 
 In QEMU there is no LED to see. To check that it blinks, type `blink 100` and then `uptime` twice.
+
+## Several cores
+
+`smp.json` holds the scenarios that need 4 cores. `scripts/check.sh` runs it on the three
+`virt` machines, and on arm64 also with each boot firmware. The images also build for boards with one core, but stop there at boot.
+
+```bash
+scripts/qemu-test.py --suite tests/qemu/smp.json --elf-dir target/riscv64imac-unknown-none-elf/debug
+```
+
+- `smp`: all cores meet, then check their own ticks, semaphores and registers at the same time.
+  Each prints one line, in turn, before `smp: pass`.
+- `smp-isolation`: tasks on core 2 access the stacks of a task on core 1 and of one on their own core.
+  Each is stopped with a `FAULT` line, and the other tasks go on. Such lines name the core, unless it is core 0.
+- `smp-panic`: the kernel of core 0 panics while the other cores print. The message comes out whole, and last.
+- `smp-panic-secondary`: the same for the kernel of core 2, whose application is wrong.
 
 ## On a board
 

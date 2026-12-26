@@ -1,0 +1,83 @@
+[
+  {
+    "name": "smp",
+    "image": "smp",
+    "description": "4 cores at once, each with its own kernel: ticks, semaphores and registers of one do not affect another.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 30,
+    "must_not_contain": [
+      "PANIC",
+      "FAULT"
+    ],
+    "ordered_patterns": [
+      "^verus-kernel: boot ok",
+      "^core 0: ok \\(.*\\)$",
+      "^core 1: ok \\(.*\\)$",
+      "^core 2: ok \\(.*\\)$",
+      "^core 3: ok \\(.*\\)$",
+      "^smp: pass$"
+    ],
+    "max_matches": {
+      "boot ok": 1,
+      "^core": 4
+    }
+  },
+  {
+    "name": "smp-isolation",
+    "image": "smp_isolation",
+    "description": "Tasks that access the stack of a task on another core, or on their own, are stopped, and nothing else is.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 30,
+    "must_not_contain": [
+      "PANIC",
+      "NOT STOPPED"
+    ],
+    "must_contain": [
+      "^FAULT: task 1 on core 2 stopped: cannot write 0x",
+      "^FAULT: task 2 on core 2 stopped: cannot read 0x",
+      "^FAULT: task 3 on core 2 stopped: cannot write 0x"
+    ],
+    "ordered_patterns": [
+      "^smp-isolation: start$",
+      "^FAULT: ",
+      "^FAULT: ",
+      "^FAULT: ",
+      "^smp-isolation: others go on$"
+    ],
+    "max_matches": {
+      "FAULT": 3
+    }
+  },
+  {
+    "name": "smp-panic",
+    "image": "smp_panic",
+    "description": "A panic in the kernel of one core is printed whole, and last, while the other cores print too.",
+    "enabled_by_default": true,
+    "expected_exit": 1,
+    "timeout": 30,
+    "ordered_patterns": [
+      "^verus-kernel: boot ok",
+      "PANIC in the kernel: panicked at [^ ]*smp_panic\\.rs:\\d+:\\d+:\\r?\\nthis message must not be mixed with the output of other cores\\r?\\n\\Z"
+    ],
+    "max_matches": {
+      "PANIC": 1
+    }
+  },
+  {
+    "name": "smp-panic-secondary",
+    "image": "smp_panic_secondary",
+    "description": "A panic in the kernel of another core than core 0 ends the whole system, and names the core.",
+    "enabled_by_default": true,
+    "expected_exit": 1,
+    "timeout": 30,
+    "ordered_patterns": [
+      "^verus-kernel: boot ok",
+      "PANIC in the kernel on core 2: panicked at [^\\n]*\\nno semaphore 99\\r?\\n\\Z"
+    ],
+    "max_matches": {
+      "PANIC": 1
+    }
+  }
+]

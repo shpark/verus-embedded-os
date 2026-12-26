@@ -1,5 +1,8 @@
 //! QEMU `virt` for RV64 under OpenSBI: NS16550A UART, PLIC, SBI timer, test finisher.
 //! For the same machine without firmware see `qemu_virt_riscv`.
+/// The firmware keeps the other harts.
+pub const CORES: usize = 1;
+
 const UART_THR: *mut u8 = 0x1000_0000 as *mut u8;
 const UART_LSR: *const u8 = 0x1000_0005 as *const u8;
 const LSR_THR_EMPTY: u8 = 1 << 5;

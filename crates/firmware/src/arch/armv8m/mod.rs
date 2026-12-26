@@ -123,6 +123,18 @@ const MAIR_NORMAL: u32 = 0x44;
 
 const STACK_REGION: usize = 3;
 
+const _: () = assert!(crate::board::CORES == 1, "this port runs on one core");
+
+pub fn core() -> usize {
+    0
+}
+
+/// # Safety
+/// There is no other core to start.
+pub unsafe fn start_core(core: usize) {
+    unreachable!("no core {core}");
+}
+
 unsafe fn set_region(number: usize, range: Range, access: Access) {
     let words = protect::mpu(range, access);
     MPU_RNR.write_volatile(number);

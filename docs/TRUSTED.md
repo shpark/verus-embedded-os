@@ -5,7 +5,7 @@ The proofs assume these are correct:
 - Verus, its bundled Z3, `vstd`, and rustc
 - All of `crates/firmware`: it is not verified, and it must meet the
   preconditions of the `kernel-core` functions it calls. In particular each kernel
-  entry must end with `Dispatcher::resume`, and no two may overlap
+  entry must end with `Dispatcher::resume`, and no two on the same core may overlap
 - For contexts: the meaning of each `Op` in `context.rs`, its encoding, which a test
   compares with the assembler, and the few instructions around the programs. Also that
   the firmware puts only results and the next `pc` into a save area, and that the area
@@ -18,15 +18,26 @@ The proofs assume these are correct:
 - On arm64 also the barriers and TLB flushes in `mmu.rs`: that no stale entry of the TLB survives a
   change of stacks, and that the MMU sees the tables as they were written. The rights of a page change
   while its entry is valid, without break-before-make; we believe that Arm allows this, but did not
-  find the rule in the manual
+  find the rule in the manual. The flushes act on the executing core only, which is enough because
+  each core walks only its own tables
 - Interrupt handlers, which are part of the application but run inside the kernel. A
   handler that does not serve its device, or runs for long, stops everything else
+- With several cores, that each has its own instance of the kernel, which no other core
+  touches: the proofs are about one instance and know no other. This rests on `arch::core`, and on
+  the firmware giving each core its own part of every kernel variable: state, contexts, stacks, page tables.
+  The lock of the console is the one kernel variable that cores share
+- With several cores, that the task stacks and contexts of other cores are out of reach. `Layout`, and so the
+  isolation theorem, describes only those of the executing core. The others are apart from all that a
+  task gets because of the linker script and the way `tasks.rs` divides its arrays
+- The start of the other cores: that each enters the kernel once, with interrupts masked, on its own
+  stack, after core 0 has zeroed `.bss`, and leaves `.bss` alone
 - The specification itself must say what we want: `spec.rs`, `sched::State` with its
   helpers above it, the statements in `theorems.rs`, the context and isolation theorems
   with the definitions they use, and the contracts of the public methods of `Kernel` and
   `Dispatcher`. Read these to judge the proof
 - The linker scripts and the hardware, which is QEMU, one ESP32-C6 and one Raspberry Pi Pico 2. The ports rely on:
-  - RISC-V `virt`: UART usable without setup, 10 MHz timer clock
+  - RISC-V `virt`: UART usable without setup, 10 MHz timer clock, and a software interrupt
+    register for each hart, which starts it
   - RISC-V `virt` under OpenSBI (`qemu_virt_sbi`): entry as RISC-V Linux wants it, in S-mode, one
     hart, with paging off, at the address that the header asks for, which boot code checks.
     The firmware is trusted: it runs in M-mode, sets the timer, and passes on illegal
@@ -35,7 +46,11 @@ The proofs assume these are correct:
   - arm64 `virt`: entry as arm64 Linux wants it: at EL2 or EL1, with the MMU and data cache
     off, the image clean to the point of coherency, and at the address that its header asks
     for. Boot code checks the level and the address. UART usable without setup for output.
-    Firmware that stays at EL3, such as TF-A, is trusted too
+    Firmware that stays at EL3, such as TF-A, is trusted too.
+    For several cores also that PSCI, called by `smc`, starts them at EL2, and that memory looks the
+    same to a core with its MMU on as to one with its MMU off, atomic accesses included. Real hardware
+    would need cache maintenance there. Under a hypervisor that offers PSCI only by `hvc`, and
+    whenever the kernel is entered at EL1, only one core is supported.
     The proof of the page tables needs that no second stage of translation is on. When entered at
     EL2, boot code turns it off. When entered at EL1, that is up to the software at EL2. Boot
     code also sets `TCR2_EL1` to 0 where it exists, since it can change what page table entries mean
@@ -57,6 +72,10 @@ the firmware tests on debug and release builds.
 
 Not covered:
 
+- Missing memory barriers between cores. No test here would show them all: several cores were only
+  tried in QEMU on an x86 host, which reorders less than RISC-V and arm64 allow.
+- What tasks of different cores do to each other through the variables of the application, or by using
+  one `Mutex` from two cores, which its contract forbids.
 - Starvation. A task runs only when no more urgent task is ready.
 - Timing. Nothing is proven about how long a kernel entry takes, or how long a
   task waits for a mutex.
@@ -64,7 +83,8 @@ Not covered:
   application, use every kernel object, print, switch the LED, and shut the system down. The
   idle task and interrupt handlers are privileged.
 - Overflow of the kernel's own stack, which has no guard except on Armv8-M. There the CPU
-  stops it (MSPLIM), and the kernel reports a crash.
+  stops it (MSPLIM), and the kernel reports a crash. With several cores, the stack of the next
+  core comes right below.
 - What a crash of the kernel leaves behind. A program in flash starts again, and no task is told.
 - That reporting a crash works. A second fault while doing so ends the program too, but on
   Armv8-M not if the first came before the tasks started or after a panic: there the CPU locks up,

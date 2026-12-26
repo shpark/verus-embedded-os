@@ -58,6 +58,8 @@ const UART_IRQ: usize = 33;
 const UART_IBRD: usize = UART + 0x24;
 const UART_FBRD: usize = UART + 0x28;
 
+/// The kernel leaves the second core in the boot ROM.
+pub const CORES: usize = 1;
 pub const DEVICE: usize = if cfg!(feature = "pico2-usb") { USB } else { UART };
 /// The memory of the USB controller, followed by its registers.
 const USB: usize = 0x5010_0000;
@@ -461,6 +463,7 @@ mod hazard3 {
     pub(super) const MTIMECMP: usize = 0xD000_01B8;
     pub(super) const MTIME_HZ: u64 = 1_000_000;
 
+    pub const MSIP: usize = 0;
     /// `mtval` is always 0.
     pub const FAULT_ADDRESS: bool = false;
 

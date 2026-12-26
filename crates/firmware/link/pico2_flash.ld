@@ -7,4 +7,5 @@ MEMORY
 }
 REGION_ALIAS(CONST, CODE)
 REGION_ALIAS(LOAD, CODE)
+__cores = 1;
 INCLUDE sections.ld

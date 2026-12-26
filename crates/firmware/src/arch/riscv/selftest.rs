@@ -19,6 +19,20 @@ global_asm!(
     lw ra, 0(sp)
     .endif
     .endm
+    .macro SAVE_COUNTER
+    .if {xb} == 8
+    sd a0, 8(sp)
+    .else
+    sw a0, 4(sp)
+    .endif
+    .endm
+    .macro LOAD_COUNTER
+    .if {xb} == 8
+    ld t6, 8(sp)
+    .else
+    lw t6, 4(sp)
+    .endif
+    .endm
 
     .macro EACH_REG m, seed
     .irp r, 4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
@@ -33,16 +47,17 @@ global_asm!(
     bne x\r, ra, reg_bad
     .endm
 
-    .macro REG_TASK name, seed, counter
+    .macro REG_TASK name, seed
     .globl \name
-\name:
+\name:                          # a0 = where to count
     addi sp, sp, -16
+    SAVE_COUNTER
     SAVE_SP                     # keep sp in memory to check it too
     EACH_REG FILL, \seed
 1:  EACH_REG CHECK, \seed
     LOAD_SP_COPY
     bne ra, sp, reg_bad
-    la t6, \counter             # count one loop, then refill t6
+    LOAD_COUNTER                # count one loop, then refill t6
     lw ra, 0(t6)
     addi ra, ra, 1
     sw ra, 0(t6)
@@ -51,8 +66,8 @@ global_asm!(
     .endm
 
     .section .text.selftest, "ax", @progbits
-    REG_TASK reg_task_a, {seed_a}, REG_LOOPS_A
-    REG_TASK reg_task_b, {seed_b}, REG_LOOPS_B
+    REG_TASK reg_task_a, {seed_a}
+    REG_TASK reg_task_b, {seed_b}
 reg_bad:
     ebreak
     j reg_bad

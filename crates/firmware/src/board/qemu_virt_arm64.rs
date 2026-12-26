@@ -6,6 +6,8 @@ pub use semihosting::{exit, exit as crash};
 pub mod uart;
 pub use uart::putc;
 
+pub const CORES: usize = 4;
+
 const UART: usize = 0x0900_0000;
 /// SPI 1.
 const UART_IRQ: usize = 32 + 1;
@@ -21,7 +23,8 @@ pub fn init() {
 pub fn led(_on: bool) {}
 
 pub mod irq {
-    //! GICv2. Lines are interrupt IDs, so SPI `n` is line `32 + n`.
+    //! GICv2. Lines are interrupt IDs, so SPI `n` is line `32 + n`. Each core has its own
+    //! copy of the GICC registers, and of those GICD registers that are for lines below 32.
     const GICD_CTLR: *mut u32 = 0x0800_0000 as *mut u32;
     const GICD_ISENABLER: *mut u32 = 0x0800_0100 as *mut u32;
     const GICD_ITARGETSR: *mut u8 = 0x0800_0800 as *mut u8;
@@ -30,8 +33,10 @@ pub mod irq {
     const GICC_IAR: *const u32 = 0x0801_000C as *const u32;
     const GICC_EOIR: *mut u32 = 0x0801_0010 as *mut u32;
 
+    /// The timer of the executing core, or a device, whose interrupts go to core 0.
+    ///
     /// # Safety
-    /// Call only before the first task runs, with interrupts off.
+    /// Call only before the first task of this core runs, with interrupts off.
     pub unsafe fn enable(line: usize) {
         assert!((16..288).contains(&line), "no interrupt line {line}");
         if line >= 32 {
@@ -77,7 +82,7 @@ pub mod timer {
     }
 
     /// # Safety
-    /// Call once, with interrupts off.
+    /// Call once on each core, with interrupts off.
     pub unsafe fn start() {
         super::irq::enable(IRQ);
         let now: u64;

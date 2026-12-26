@@ -24,10 +24,11 @@ global_asm!(
     b.ne reg_bad
     .endm
 
-    .macro REG_TASK name, seed, counter
+    .macro REG_TASK name, seed
     .globl \name
-\name:
+\name:                          // x0 = where to count
     sub sp, sp, #16
+    str x0, [sp, #8]
     mov x0, sp                  // keep sp in memory to check it too
     str x0, [sp]
     EACH_REG FILL, \seed
@@ -39,8 +40,7 @@ global_asm!(
     ldr x30, [sp]
     cmp sp, x30
     b.ne reg_bad
-    adrp x29, \counter          // count one loop, then refill x29
-    add x29, x29, :lo12:\counter
+    ldr x29, [sp, #8]           // count one loop, then refill x29
     ldr w30, [x29]
     add w30, w30, #1
     str w30, [x29]
@@ -49,8 +49,8 @@ global_asm!(
     .endm
 
     .section .text.selftest, "ax", @progbits
-    REG_TASK reg_task_a, {seed_a}, REG_LOOPS_A
-    REG_TASK reg_task_b, {seed_b}, REG_LOOPS_B
+    REG_TASK reg_task_a, {seed_a}
+    REG_TASK reg_task_b, {seed_b}
 reg_bad:
     brk #0
     b reg_bad

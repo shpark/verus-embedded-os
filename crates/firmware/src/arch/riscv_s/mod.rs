@@ -91,6 +91,19 @@ extern "C" {
     fn resume(context: *mut Context) -> !;
 }
 
+const _: () = assert!(crate::board::CORES == 1, "this port runs on one core");
+
+/// Whichever hart the firmware chose.
+pub fn core() -> usize {
+    0
+}
+
+/// # Safety
+/// There is no other core to start.
+pub unsafe fn start_core(core: usize) {
+    unreachable!("no core {core}");
+}
+
 const SSTATUS_SPP: usize = 1 << 8;
 const SSTATUS_SPIE: usize = 1 << 5;
 /// U-mode has 64 bits.

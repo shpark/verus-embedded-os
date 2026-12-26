@@ -7,10 +7,15 @@
 //!   interrupts, `irq` also has `claim` and `complete`, for the architecture layer.
 //! - `uart::{RX_IRQ, listen, read}`: receive from the console by interrupt.
 //!
+//! - `CORES`: how many cores the kernel may run on. The linker script of the board has the
+//!   same number as `__cores`. With more than one, `timer` acts on the executing core,
+//!   and `irq` leads device interrupts to core 0. `putc` is called by one core at a time.
 //! - `timer::IRQ`: where the tick is claimed like a device interrupt, its line
 //! - `pmp::{READ_WRITE_EXECUTE, DENY_REST}` for RISC-V: the permission bits of an
 //!   entry, and whether the chip has fixed entries that ours must override
 //! - `FAULT_ADDRESS` for RISC-V: whether `mtval` holds the address of a fault
+//! - `MSIP` for RISC-V in M-mode: the address of the software interrupt registers, 32 bits for each
+//!   core, for `arch::start_core`. Not used, and 0, where `CORES` is 1
 //! - `DEVICE`: a device register, which the tests check that tasks cannot reach
 //! - `pin::{NUMBER, IRQ, start, set, is_high, connect_input, take_edge}` on boards with the
 //!   feature `pin`: a pin that nothing is connected to. It is an output and an input at once,

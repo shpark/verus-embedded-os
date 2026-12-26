@@ -5,7 +5,7 @@
 //! points to its save area. An exception switches to it by itself, and the
 //! vector it takes tells a task from the kernel, so a fault in the kernel is
 //! recognised directly. Interrupts stay masked from exception entry to `eret`.
-use crate::board::{irq, timer};
+use crate::board::{irq, timer, CORES};
 use crate::tasks::{interrupted, kernel_entry, serve, Entered, Fault};
 use core::arch::asm;
 use kernel_core::context::{ARM64_SAVE_AREA, PC, STATUS};
@@ -16,7 +16,16 @@ mod encode;
 mod mmu;
 mod selftest;
 
+pub use boot::start_core;
 pub use encode::{RESTORE, SAVE};
+
+/// The executing core. Only for the kernel: this is a fault in a task.
+pub fn core() -> usize {
+    let mpidr: usize;
+    // SAFETY: only reads an identification register.
+    unsafe { asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack, preserves_flags)) };
+    mpidr & 0xff
+}
 
 /// Words as `kernel_core::context` defines them.
 #[repr(C, align(16))]
@@ -52,9 +61,7 @@ vectors:
 "#,
     [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38],
     r#"
-    adrp x0, __stack_top
-    add x0, x0, :lo12:__stack_top
-    mov sp, x0
+    bl own_stack
     bl \handler
     b resume
     .endm
@@ -73,9 +80,7 @@ resume:                         // x0 = save area of the task to run
     eret
 
 kernel_trap:                    // SP_EL1 may be the problem, so start afresh
-    adrp x0, __stack_top
-    add x0, x0, :lo12:__stack_top
-    mov sp, x0
+    bl own_stack
     mrs x0, tpidr_el1           // nonzero: this fault hit the report of another
     cbnz x0, 1f
     mov x0, #1
@@ -106,19 +111,24 @@ pub unsafe fn init_context(context: *mut Context, stack: Range, entry: extern "C
 pub const PROTECTION_UNIT: usize = mmu::PAGE;
 
 #[link_section = ".bss.kernel"]
-static mut STACK: Range = Range { start: 0, end: 0 };
+static mut GRANTED: [Range; CORES] = [Range { start: 0, end: 0 }; CORES];
+
+/// The stack that the executing core has granted.
+fn granted() -> *mut Range {
+    (&raw mut GRANTED).cast::<Range>().wrapping_add(core())
+}
 
 /// # Safety
 /// Call only from the kernel, before it resumes the task with this stack.
 pub unsafe fn grant_stack(stack: Range) {
-    mmu::swap_stack(STACK, stack);
-    STACK = stack;
+    mmu::swap_stack(*granted(), stack);
+    *granted() = stack;
 }
 
 /// Boot code installed the vectors.
 ///
 /// # Safety
-/// Call once, with interrupts off, and with a context from `init_context`.
+/// Call once on each core, with interrupts off, and with a context from `init_context`.
 pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
     extern "C" {
         static __text_start: u8;
@@ -126,7 +136,7 @@ pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
     }
     let image = Range { start: &raw const __text_start as usize, end: &raw const __app_end as usize };
     mmu::enable(image, regions);
-    STACK = regions[3].0;
+    *granted() = regions[3].0;
     timer::start();
     resume(first)
 }

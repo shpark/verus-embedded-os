@@ -1,38 +1,51 @@
-//! Memory protection by one set of page tables, with virtual equal to physical
-//! addresses. The tables cover the devices, for the kernel only, and the first
-//! 2 MiB of RAM, in pages. `kernel_core::paging` computes and proves every word;
-//! this file writes them.
+//! Memory protection by one set of page tables for each core, with virtual equal to
+//! physical addresses. The sets differ in the stack that tasks can access, so a core
+//! never shares its TLB entries, and invalidates only its own. The tables cover the
+//! devices, for the kernel only, and the first 2 MiB of RAM, in pages.
+//! `kernel_core::paging` computes and proves every word; this file writes them.
+use crate::board::CORES;
 use core::arch::asm;
 use core::cell::UnsafeCell;
 use kernel_core::memory::{Access, Range};
 pub use kernel_core::paging::PAGE;
 use kernel_core::paging::{covered, level1, level2, level3, page, pages, ENTRIES, MAIR, RAM, SCTLR, TCR};
 
+/// A table for each core.
 #[repr(C, align(4096))]
-struct Table(UnsafeCell<[u64; ENTRIES]>);
-// SAFETY: single core, and used only with interrupts masked.
-unsafe impl Sync for Table {}
+struct Tables(UnsafeCell<[[u64; ENTRIES]; CORES]>);
+// SAFETY: a core accesses only its own table, by raw pointers, with interrupts masked.
+unsafe impl Sync for Tables {}
 
-impl Table {
+impl Tables {
+    const fn new() -> Self {
+        Tables(UnsafeCell::new([[0; ENTRIES]; CORES]))
+    }
+
+    /// The table of the executing core.
+    fn own(&self) -> *mut [u64; ENTRIES] {
+        self.0.get().cast::<[u64; ENTRIES]>().wrapping_add(super::core())
+    }
+
     fn address(&self) -> usize {
-        self.0.get() as usize
+        self.own() as usize
     }
 
     unsafe fn write(&self, index: usize, entry: u64) {
         assert!(index < ENTRIES);
-        self.0.get().cast::<u64>().add(index).write_volatile(entry);
+        self.own().cast::<u64>().add(index).write_volatile(entry);
     }
 }
 
 /// 1 GiB, 2 MiB and 4 KiB per entry.
 #[link_section = ".bss.kernel"]
-static LEVEL1: Table = Table(UnsafeCell::new([0; ENTRIES]));
+static LEVEL1: Tables = Tables::new();
 #[link_section = ".bss.kernel"]
-static LEVEL2: Table = Table(UnsafeCell::new([0; ENTRIES]));
+static LEVEL2: Tables = Tables::new();
 #[link_section = ".bss.kernel"]
-static LEVEL3: Table = Table(UnsafeCell::new([0; ENTRIES]));
+static LEVEL3: Tables = Tables::new();
 
-/// Turn the MMU on. The kernel can access all of `image`, and tasks the regions.
+/// Turn on the MMU of the executing core. The kernel can access all of `image`, and
+/// tasks the regions.
 pub unsafe fn enable(image: Range, regions: &[(Range, Access); 4]) {
     assert!(covered(image) && regions.iter().all(|r| covered(r.0)), "address outside of the page tables");
     for index in 0..ENTRIES {

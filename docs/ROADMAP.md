@@ -1,6 +1,6 @@
 # Roadmap
 
-Which hardware of the ESP32-C6 and the Pico 2 to use next, and why. Step 1 is done in part, the others are not started.
+Which hardware of the ESP32-C6 and the Pico 2 to use next, and why. Step 1 is done in part, step 5 only in QEMU, the others are not started.
 What to verify next is a separate question, answered in the
 [plan for the hardware-facing layer](research/hardware-interfaces.md#plan).
 
@@ -114,8 +114,13 @@ these has its own system call. Two ways:
 
 ## 5. Second core
 
-Last, and large. The proofs are for one core whose kernel entries nothing interrupts, so this needs a new
-model, not a driver. The chips differ too:
+Started: on the QEMU `virt` machines (RV32, RV64 and arm64), each of 4 cores runs a kernel of its own. The proofs hold
+for each, since nothing interrupts the kernel entries of a core and no other core touches its instance.
+
+Open: kernel objects that cores share, such as a semaphore that a task on one core gives to a task on another.
+The proofs do not cover entries that overlap, so this needs a new model, not a driver. It is last, and large.
+
+Also open: a second core on a real chip. There, memory order and caches count, which QEMU on x86 hides. The chips differ too:
 
 - Pico 2: core 1 sleeps in the boot ROM until core 0 wakes it [RP 5.3].
 - ESP32-C6: the second CPU is a low-power one, asleep by default [C6 3.9.2]. It can reach the main RAM
