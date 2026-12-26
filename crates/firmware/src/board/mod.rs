@@ -29,7 +29,8 @@
 //!
 //! `exit(code)` ends the program because a task asked for it. `crash(code)` is for a kernel
 //! that cannot go on. If the program is in flash, that starts it again, by the rule in
-//! `crash.rs`. Otherwise it is the same as `exit`.
+//! `crash.rs`. Otherwise it is the same as `exit`. A board that can do so also has
+//! `forget_crashes`, which the kernel calls when it has run for a while.
 
 /// Timer ticks per second.
 pub const TICK_HZ: u64 = 1000;

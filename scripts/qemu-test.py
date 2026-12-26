@@ -21,9 +21,9 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -123,22 +123,23 @@ def check_output(scenario: Scenario, exit_code: int, output: str) -> list[str]:
     return failures
 
 
-def watch(scenario: Scenario, elf: Path, runner: Path, timeout: float) -> tuple[bool, float, int, str, list[str]]:
-    """Run an image that never ends. Only the harness ends it, so whatever else does is a failure."""
+def watch(scenario: Scenario, elf: Path, runner: Path, timeout: float,
+          clock: Callable[[], float] = time.monotonic) -> tuple[bool, float, int, str, list[str]]:
+    """Run an image that never ends. Only the harness ends it, so whatever else does is a failure.
+
+    It passes with the first watched line that comes `seconds` or more after the first one, if no
+    `gap` was longer. So the watch never ends in a silence."""
     lines, seconds, gap = scenario.watch["lines"], scenario.watch["seconds"], scenario.watch["gap"]
     env = dict(os.environ, QEMU_TIMEOUT=str(int(timeout + seconds) + 60))  # so that it does not end by itself
-    start = time.monotonic()
+    start = clock()
     proc = subprocess.Popen([str(runner), str(elf)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, env=env, start_new_session=True)
     raw, rest, turn, failures = b"", b"", 0, []
     first = last = None
-    while not failures:
-        now = time.monotonic()
-        if first is not None and now >= first + seconds:
-            if proc.poll() is not None:
-                failures.append(f"ended by itself with exit code {proc.returncode}")
-            break
-        limit = start + timeout if first is None else min(first + seconds, last + gap)
+
+    while not failures and (first is None or last < first + seconds):
+        now = clock()
+        limit = start + timeout if first is None else last + gap
         if now >= limit:
             failures.append(f"none of the watched lines within {timeout}s" if first is None else
                             f"nothing for {gap}s, {last - first:.1f}s after the first watched line")
@@ -150,25 +151,33 @@ def watch(scenario: Scenario, elf: Path, runner: Path, timeout: float) -> tuple[
                 except subprocess.TimeoutExpired:
                     failures.append("closed its output, but goes on")
             raw += chunk
+            now = clock()  # this may run late, so the gap may be over
             *complete, rest = (rest + chunk).split(b"\n")
             for line in complete:
                 text = line.decode("utf-8", errors="replace").rstrip("\r")
-                if text not in lines:
+                if text not in lines or failures:
                     continue
-                if text != lines[turn % len(lines)] and not failures:
+                if text != lines[turn % len(lines)]:
                     failures.append(f"watched line #{turn + 1} is {text!r}, expected {lines[turn % len(lines)]!r}")
+                elif last is not None and now >= last + gap:
+                    failures.append(f"nothing for {gap}s before watched line #{turn + 1}")
                 turn += 1
-                last = time.monotonic()
+                last = now
                 first = last if first is None else first
+    if not failures and proc.poll() is not None:
+        failures.append(f"ended by itself with exit code {proc.returncode}")
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
     proc.wait()
+    # What came last. A process outside of the group could keep the pipe open, so do not wait for the end.
+    while select.select([proc.stdout], [], [], 0)[0] and (chunk := os.read(proc.stdout.fileno(), 65536)):
+        raw += chunk
     proc.stdout.close()
     output = raw.decode("utf-8", errors="replace")
     failures += check_output(scenario, scenario.expected_exit, output)
-    return (not failures, time.monotonic() - start, 0, output, failures)
+    return (not failures, clock() - start, 0, output, failures)
 
 
 def run_scenario(
@@ -345,7 +354,9 @@ def run_self_test() -> int:
         blink = "while :; do echo on; sleep 0.1; echo off; sleep 0.1; done"
         endless = Scenario(name="self-watch", timeout=3, must_not_contain=["PANIC"],
                            watch={"lines": ["on", "off"], "seconds": 1, "gap": 0.6})
+        limited = replace(endless, max_matches={"on": 9})
         jobs = [
+            (limited, "output without pauses fails", "while :; do echo on; echo off; sleep 0.01; done", False, "expected at most"),
             (hang, "hung child of the runner is killed", "sleep 60 & wait", False, "timed out"),
             (crash, "crash is not a timeout", "kill -SEGV $$", False, "exit code mismatch"),
             (endless, "steady output passes", blink, True, ""),
@@ -355,6 +366,7 @@ def run_self_test() -> int:
             (endless, "early end after slow loading fails", "sleep 1.5; " + pairs + "exit 124", False, "ended by itself"),
             (endless, "silence fails", pairs + "sleep 0.8; exit 124", False, "nothing for"),
             (endless, "stall after a pair fails", "echo on; echo off; sleep 60", False, "nothing for"),
+            (endless, "silence up to the end of the window fails", "echo on; sleep 0.4; echo off; sleep 60", False, "nothing for"),
             (endless, "wrong first line fails", "echo off; " + blink, False, "expected 'on'"),
             (endless, "closed output fails", pairs + "exec >&- 2>&-; sleep 60", False, "closed its output"),
             (endless, "hung runner fails", pairs + "sleep 60", False, "nothing for"),
@@ -380,6 +392,16 @@ def run_self_test() -> int:
                     f"         expected ok={expect_pass} ({expect_err!r}), got ok={ok} ({err_text!r})"
                 )
                 all_ok = False
+
+        # The harness itself wakes up late, after both the gap and the window have ended.
+        late = tmp / "late"
+        for label, more in (("late harness does not miss silence", ""), ("late harness does not take a late line for steady output", "echo off; ")):
+            late.unlink(missing_ok=True)
+            runner = make_runner("late.sh", f"echo on; sleep 0.2; touch {late}; {more}sleep 60")
+            ok, _, _, _, failures = watch(endless, fake_elf, runner, 3, lambda: time.monotonic() + 100 * late.exists())
+            passed = not ok and "nothing for" in "; ".join(failures)
+            print(f"  [{'PASS' if passed else 'FAIL'}] {label}")
+            all_ok = all_ok and passed
 
     return 0 if all_ok else 1
 
@@ -416,7 +438,12 @@ def main(argv: list[str]) -> int:
         selected = [by_name[name] for name in args.scenarios]
     else:
         here = str(args.elf or args.elf_dir)
-        selected = [sc for sc in suite if sc.enabled_by_default and (not sc.targets or any(t in here for t in sc.targets))]
+        selected = []
+        for sc in suite:
+            if sc.enabled_by_default and sc.targets and not any(t in here for t in sc.targets):
+                print(f"[SKIP] {sc.name} (only for {', '.join(sc.targets)})")
+            elif sc.enabled_by_default:
+                selected.append(sc)
 
     if not selected:
         print("error: no scenarios selected", file=sys.stderr)

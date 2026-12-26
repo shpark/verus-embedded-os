@@ -217,6 +217,8 @@ extern "C" fn kernel_fault() -> ! {
     #[link_section = ".bss.kernel"]
     static mut REPORTING: bool = false;
     // SAFETY: reads the fault status. Interrupts are off, so only another fault gets here again.
+    // Not if the first one was a HardFault, as it is before the first task and after a panic:
+    // then the CPU locks up at the second.
     let cfsr = unsafe {
         if REPORTING {
             crate::board::crash(2);

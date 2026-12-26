@@ -146,8 +146,8 @@ It then goes on without a reader, until the next `run-board.py` stops it or the 
 For the ESP32-C6, name that board and its image.
 
 The test suite leaves it out unless you add `--scenario blinky`. It never ends, so the test
-watches it for 5 seconds from its first line, and then stops the runner. The lines must alternate, with
-no long gap. Afterwards a Pico 2 does not go back to BOOTSEL by itself.
+watches it until a line comes 5 seconds or more after the first one, and then stops the
+runner. The lines must alternate, without a long gap, and there must not be too many. Afterwards a Pico 2 does not go back to BOOTSEL by itself.
 
 From flash, the board also starts it whenever it gets power. **This replaces the program in
 flash**, so save all of flash first. On a Pico 2 (not the W, whose LED is on the radio chip)

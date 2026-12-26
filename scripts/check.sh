@@ -72,7 +72,7 @@ firmware() {
         } >"$logs/$t" 2>&1 & pids+=($!)
     done
     # The only run of the sample that never ends.
-    scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" --scenario blinky || return 1
+    scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" --scenario blinky || rc=1
     # A core like those of microcontrollers.
     targets+=(small-rv32)
     QEMU_CPU=small scripts/qemu-test.py --elf-dir "target/${targets[0]}/debug" >"$logs/small-rv32" 2>&1 & pids+=($!)

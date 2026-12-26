@@ -142,13 +142,6 @@ pub(crate) unsafe fn run(app: &App) -> ! {
     arch::start(context(first.index), &layout.regions(first.index))
 }
 
-/// Ticks since boot, for the kernel. 0 if it has not started the tasks yet.
-#[cfg_attr(not(any(board = "esp32c6", feature = "pico2-flash")), allow(dead_code))]
-pub(crate) fn uptime() -> u32 {
-    // SAFETY: only reads a number. Boot code has zeroed it.
-    unsafe { (&raw const (*SYSTEM.get()).ticks).read() }
-}
-
 /// Why a task cannot go on.
 pub struct Fault {
     pub what: &'static str,
@@ -226,6 +219,10 @@ pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
     match why {
         Entered::Tick => {
             system.ticks = system.ticks.wrapping_add(1);
+            #[cfg(any(board = "esp32c6", feature = "pico2-flash"))]
+            if system.ticks == crate::crash::STEADY {
+                crate::board::forget_crashes();
+            }
             dispatcher.interrupt(Event::Tick);
         }
         Entered::Interrupt(line) => {

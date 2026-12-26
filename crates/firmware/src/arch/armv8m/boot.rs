@@ -32,20 +32,20 @@ _start:
     cpsid i
     ldr r0, =__stack_bottom     @ below are variables of the kernel
     msr msplim, r0
-    ldr r0, =__data_start       @ copy .data from its load address
-    ldr r1, =__data_end
-    ldr r2, =__data_load
+    ldr r0, =__bss_start        @ first, as RAM may still hold what was there before a restart,
+    ldr r1, =__bss_end          @ and trap_entry looks at CURRENT
+    movs r2, #0
 1:  cmp r0, r1
     bhs 2f
-    ldr r3, [r2], #4
-    str r3, [r0], #4
+    str r2, [r0], #4
     b 1b
-2:  ldr r0, =__bss_start
-    ldr r1, =__bss_end
-    movs r2, #0
+2:  ldr r0, =__data_start       @ copy .data from its load address
+    ldr r1, =__data_end
+    ldr r2, =__data_load
 3:  cmp r0, r1
     bhs 4f
-    str r2, [r0], #4
+    ldr r3, [r2], #4
+    str r3, [r0], #4
     b 3b
 4:  bl kmain
 5:  wfe

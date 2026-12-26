@@ -13,7 +13,17 @@ pub mod uart;
 #[cfg(feature = "pico2-usb")]
 #[path = "pico2_usb.rs"]
 pub mod uart;
-pub use uart::putc;
+
+/// Without a console yet, drop the byte: a crash may come first.
+pub fn putc(byte: u8) -> bool {
+    !console_runs() || uart::putc(byte)
+}
+
+/// While UART0 is in reset, to read its registers is a fault. The USB console knows by itself.
+fn console_runs() -> bool {
+    // SAFETY: only reads.
+    cfg!(feature = "pico2-usb") || unsafe { (RESETS_DONE as *const u32).read_volatile() } & RESET_UART0 != 0
+}
 
 #[cfg(target_arch = "arm")]
 #[path = "nvic.rs"]
@@ -376,7 +386,7 @@ pub fn crash(code: u16) -> ! {
     #[cfg(feature = "pico2-flash")]
     // SAFETY: fixed register, which the boot ROM leaves alone.
     unsafe {
-        let next = crate::crash::next((WATCHDOG_SCRATCH0 as *const u32).read_volatile(), crate::tasks::uptime());
+        let next = crate::crash::next((WATCHDOG_SCRATCH0 as *const u32).read_volatile());
         write(WATCHDOG_SCRATCH0, next.unwrap_or(0));
         if next.is_some() {
             restart([0; 6]);
@@ -385,9 +395,18 @@ pub fn crash(code: u16) -> ! {
     exit(code)
 }
 
+/// See `crash.rs`.
+#[cfg(feature = "pico2-flash")]
+pub fn forget_crashes() {
+    // SAFETY: as in `crash`.
+    unsafe { write(WATCHDOG_SCRATCH0, 0) };
+}
+
 /// By the watchdog, with these words for the boot ROM. All 0 stands for a normal start.
 fn restart(words: [u32; 6]) -> ! {
-    uart::flush();
+    if console_runs() {
+        uart::flush();
+    }
     // SAFETY: fixed registers. These are the steps of `reboot` in the boot ROM.
     unsafe {
         write(WATCHDOG_CTRL, 0);

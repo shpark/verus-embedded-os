@@ -87,6 +87,9 @@
       "seconds": 5,
       "gap": 1.5
     },
+    "max_matches": {
+      "blinky: on": 9
+    },
     "must_not_contain": [
       "PANIC",
       "FAULT"

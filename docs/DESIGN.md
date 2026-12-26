@@ -57,7 +57,7 @@ that matters. A fault inside the kernel or an interrupt handler stops the system
 
 On a board that runs the program from flash, such a crash starts it again. After three restarts
 in a row, a fourth crash within a minute of the start ends that: the Pico 2 waits for a PC in
-BOOTSEL, and the ESP32-C6 stands still until a reset. A longer run without a crash clears the
+BOOTSEL, and the ESP32-C6 stands still until a reset. A minute without a crash clears the
 count, and so does a loss of power. A task that calls `shutdown` causes no restart.
 
 ## Task states
