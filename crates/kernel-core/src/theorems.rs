@@ -87,7 +87,7 @@ pub proof fn sleep_is_exact(pre: State, event: Event, post: State, t: int)
 /// The event can provide what a task waits for.
 pub open spec fn supplies(event: Event, on: Wait) -> bool {
     match on {
-        Wait::Nothing => false,
+        Wait::Nothing | Wait::Forever => false,
         Wait::Semaphore(i) => event == Event::SemGive(i) || event == Event::Signal(i),
         Wait::Mutex(m) => event == Event::Unlock(m),
         Wait::Room(q) => event matches Event::Receive(p, _) && p == q,
@@ -153,7 +153,7 @@ pub proof fn failed_call_has_no_effect(pre: State, event: Event, post: State)
     requires
         pre.wf(),
         next(pre, event, post),
-        !(event is Tick || event is Yield || event is Sleep || event is Signal || event is Post),
+        !(event is Tick || event is Yield || event is Sleep || event is Signal || event is Post || event is Stop),
         post.wait[pre.current()] == Wait::Nothing,
         post.status[pre.current()] != Status::Done,
     ensures
@@ -237,6 +237,43 @@ pub proof fn result_is_stable(pre: State, event: Event, post: State, t: int)
     if event is Tick {
         lemma_expired(pre, MAX_TASKS as int);
     }
+}
+
+/// A task that has stopped never runs again.
+pub proof fn stopped_for_good(pre: State, event: Event, post: State, t: int)
+    requires
+        pre.wf(),
+        next(pre, event, post),
+        0 <= t < pre.tasks(),
+        pre.wait[t] == Wait::Forever,
+    ensures
+        post.wait[t] == Wait::Forever,
+        post.wf() ==> post.sched.sleep[t] == -1,
+{
+    assert(wait_ok(pre, t));
+    timeout_is_exact(pre, event, post, t);
+}
+
+/// When a task stops, nothing else changes: no object, and no other task's wait,
+/// sleep or result.
+pub proof fn stop_is_contained(pre: State, post: State)
+    requires
+        pre.wf(),
+        next(pre, Event::Stop, post),
+        pre.current() != IDLE,
+    ensures
+        post.wait == pre.wait.update(pre.current(), Wait::Forever),
+        post.semaphores == pre.semaphores,
+        post.owners == pre.owners,
+        post.queues == pre.queues,
+        forall|t: int|
+            0 <= t < pre.tasks() && t != pre.current() ==> {
+                &&& #[trigger] post.sched.sleep[t] == pre.sched.sleep[t]
+                &&& post.status[t] == pre.status[t]
+                &&& post.message[t] == pre.message[t]
+                &&& post.limit[t] == pre.limit[t]
+            },
+{
 }
 
 // ---- Accounting -------------------------------------------------------------

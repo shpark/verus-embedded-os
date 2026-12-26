@@ -1,0 +1,52 @@
+<svg width="429" height="305" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -8 429 305" role="img" aria-labelledby="memory-t memory-d" xmlns="http://www.w3.org/2000/svg">
+<title id="memory-t">What a task can access</title>
+<desc id="memory-d">Memory regions and the rights of task 2. Code: read and execute. Constants: read. Stacks of other tasks: none. Stack of task 2: read and write. Kernel variables, save areas and kernel stack: none. Variables of the application: read and write. Devices: none.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="-8" y="-8" width="429" height="305" fill="#fff"/>
+<rect class="bar" x="0" y="0" width="300" height="36"/>
+<text x="14" y="23" text-anchor="start">Code</text>
+<text x="316" y="23" text-anchor="start">read, execute</text>
+<rect class="bar" x="0" y="36" width="300" height="36"/>
+<text x="14" y="59" text-anchor="start">Constants</text>
+<text x="316" y="59" text-anchor="start">read</text>
+<rect class="wave" x="0" y="72" width="300" height="36"/>
+<text x="14" y="95" text-anchor="start">Stacks of tasks 0 and 1</text>
+<text x="316" y="95" text-anchor="start">no access</text>
+<rect class="bar" x="0" y="108" width="300" height="36"/>
+<text x="14" y="131" text-anchor="start">Stack of task 2</text>
+<text x="316" y="131" text-anchor="start">read, write</text>
+<rect class="wave" x="0" y="144" width="300" height="36"/>
+<text x="14" y="167" text-anchor="start">Stacks of tasks 3 to 7</text>
+<text x="316" y="167" text-anchor="start">no access</text>
+<rect class="wave" x="0" y="180" width="300" height="36"/>
+<text x="14" y="203" text-anchor="start">Kernel: variables, save areas, stack</text>
+<text x="316" y="203" text-anchor="start">no access</text>
+<rect class="bar" x="0" y="216" width="300" height="36"/>
+<text x="14" y="239" text-anchor="start">Variables of the application</text>
+<text x="316" y="239" text-anchor="start">read, write</text>
+<rect class="wave" x="0" y="252" width="300" height="36"/>
+<text x="14" y="275" text-anchor="start">Devices</text>
+<text x="316" y="275" text-anchor="start">no access</text>
+</svg>

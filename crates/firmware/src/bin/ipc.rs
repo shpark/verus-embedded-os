@@ -6,7 +6,7 @@
 #![no_main]
 
 use firmware::sync::{Error, Queue, Semaphore};
-use firmware::{board, println, tasks};
+use firmware::{println, tasks};
 use kernel_core::ring::QUEUE_CAPACITY;
 
 const MESSAGES: usize = 100;
@@ -54,7 +54,7 @@ extern "C" fn slow_consumer() -> ! {
     assert_eq!(Semaphore::new(99).take(), Err(Error::Refused));
     assert_eq!(Queue::new(99).send(1), Err(Error::Refused));
     println!("ipc: pass");
-    board::exit(0)
+    tasks::shutdown(0)
 }
 
 extern "C" fn eager_consumer() -> ! {

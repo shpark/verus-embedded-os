@@ -78,7 +78,8 @@ impl Queue {
     }
 }
 
-/// Data protected by a mutex with priority inheritance.
+/// Data protected by a mutex with priority inheritance. If a task stops while it
+/// holds the mutex, the data may be inconsistent, so the mutex stays locked.
 pub struct Mutex<T> {
     index: usize,
     data: UnsafeCell<T>,

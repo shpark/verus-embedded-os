@@ -290,6 +290,11 @@ impl Kernel {
             Event::Unlock(m) => self.unlock(m),
             Event::Send(q, message, limit) => self.send(q, message, limit),
             Event::Receive(q, limit) => self.receive(q, limit),
+            Event::Stop => if self.sched.current() == IDLE {
+                self.finish(Status::Refused);
+            } else {
+                self.wait_for(Wait::Forever, 0, None);
+            },
             Event::Signal(i) => {
                 self.signal(i);
             },
@@ -327,6 +332,17 @@ impl Kernel {
             r.1 == self.view().message[id.index as int],
     {
         (self.status[id.index], self.message[id.index])
+    }
+
+    /// The running task.
+    pub fn current(&self) -> (r: TaskId)
+        requires
+            self.wf(),
+        ensures
+            r.wf(),
+            r.index == self.view().current(),
+    {
+        TaskId { index: self.sched.current() }
     }
 
     /// Whether `step` would carry out an interrupt handler's event, or drop it.
@@ -538,6 +554,7 @@ impl Kernel {
             old(self).view().sched.wf(),
             old(self).view().current() != IDLE,
             on != Wait::Nothing,
+            on == Wait::Forever ==> limit is None,
             wait_ok(State { wait: old(self).view().wait.update(old(self).view().current(), on), ..old(self).view() },
                 old(self).view().current()),
         ensures

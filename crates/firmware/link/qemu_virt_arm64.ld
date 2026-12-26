@@ -1,20 +1,42 @@
-/* QEMU arm64 virt: RAM starts at 0x40000000; QEMU puts the device tree there. */
+/* QEMU arm64 virt: RAM starts at 0x40000000; QEMU puts the device tree there.
+ * The page tables cover the first 2 MiB of it.
+ * Tasks may access .text, .rodata, .bss and .data, and their own part of .stacks. */
 OUTPUT_ARCH(aarch64)
 ENTRY(_start)
 
-MEMORY { RAM (rwx) : ORIGIN = 0x40080000, LENGTH = 15M }
+MEMORY { RAM (rwx) : ORIGIN = 0x40080000, LENGTH = 1536K }
 
 SECTIONS
 {
-  .text : { KEEP(*(.text.init)) *(.text .text.*) } > RAM
-  .rodata : ALIGN(16) { *(.rodata .rodata.*) } > RAM
-  .data : ALIGN(16) { *(.data .data.*) } > RAM
-  .bss (NOLOAD) : ALIGN(16) {
+  .text : { __text_start = .; KEEP(*(.text.init)) *(.text .text.*) . = ALIGN(4096); __text_end = .; } > RAM
+  .rodata : ALIGN(4096) {
+    __rodata_start = .;
+    *(.rodata .rodata.*)
+    . = ALIGN(4096);
+    __rodata_end = .;
+  } > RAM
+  .stacks (NOLOAD) : ALIGN(4096) { *(.bss.stacks) } > RAM
+  .kernel (NOLOAD) : ALIGN(4096) {
+    __kernel_start = .;
     __bss_start = .;
+    *(.bss.kernel)
+    . = ALIGN(16);
+    __stack_bottom = .;
+    . += 16K;
+    __stack_top = .;
+    . = ALIGN(4096);
+    __kernel_end = .;
+  } > RAM
+  .bss (NOLOAD) : ALIGN(4096) {
+    __app_start = .;
     *(.bss .bss.*) *(COMMON)
     . = ALIGN(16);
     __bss_end = .;
   } > RAM
-  .stack (NOLOAD) : ALIGN(4096) { . += 16K; __stack_top = .; } > RAM
+  .data : ALIGN(16) {
+    *(.data .data.*)
+    . = ALIGN(4096);
+    __app_end = .;
+  } > RAM
   /DISCARD/ : { *(.eh_frame*) }
 }

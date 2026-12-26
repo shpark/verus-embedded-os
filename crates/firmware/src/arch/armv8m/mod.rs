@@ -1,185 +1,265 @@
-//! Armv8-M Mainline port: Secure state, privileged, no FPU.
+//! Armv8-M Mainline port: Secure state, no FPU. The kernel runs in Handler mode
+//! on MSP, tasks in unprivileged Thread mode on PSP, except for the idle task,
+//! which is privileged.
 //!
-//! Tasks run in Thread mode on PSP; the kernel runs in Handler mode on MSP.
-//! SVCall, SysTick and device interrupts are the only ways into the kernel. They
-//! share one priority, so none can preempt another and each kernel entry is
-//! atomic. Because of that the switch happens in the handler itself, without PendSV.
+//! SVCall, SysTick and device interrupts share the lowest priority, so none can
+//! preempt another and each kernel entry is atomic. Because of that the switch
+//! happens in the handler itself, without PendSV. Faults have a higher priority,
+//! so that a frame which the hardware could not stack is dealt with before the
+//! exception that wanted it.
 //!
-//! PSPLIM makes the hardware stop a task that overflows its stack.
+//! The MPU limits what tasks can access. PSPLIM also stops a task that moves its
+//! stack pointer past the end of its stack.
 use crate::board::timer;
-use crate::tasks::{kernel_entry, Entered};
-use core::arch::{asm, global_asm};
+use crate::tasks::{kernel_entry, Entered, Fault};
+use core::arch::asm;
+use kernel_core::context::{V8M_CONTROL, V8M_EXC_RETURN, V8M_SAVE_AREA, V8M_SP, V8M_SP_LIMIT};
+use kernel_core::memory::{Access, Range};
 
 mod boot;
+mod encode;
 mod selftest;
 
-/// Saved context: registers saved by `ENTER`, then those stacked by hardware.
-#[repr(C)]
-pub struct Frame {
-    psplim: u32,
-    r4_r11: [u32; 8],
-    exc_return: u32,
-    r0: u32,
-    r1: u32,
-    r2: u32,
-    r3_r12_lr: [u32; 3],
-    pc: u32,
-    xpsr: u32,
-}
-const _: () = assert!(core::mem::size_of::<Frame>() == 18 * 4);
+pub use encode::{RESTORE, SAVE};
 
-global_asm!(
+/// Words as `kernel_core::context` defines them. The rest of a context is in a
+/// `Frame` on the task's stack.
+#[repr(C)]
+pub struct Context([usize; V8M_SAVE_AREA]);
+
+/// What the hardware saves, at the task's stack pointer.
+#[repr(C)]
+struct Frame {
+    r0_r3: [usize; 4],
+    r12: usize,
+    lr: usize,
+    pc: usize,
+    xpsr: usize,
+}
+
+/// The save area of the running task.
+#[no_mangle]
+#[link_section = ".bss.kernel"]
+static mut CURRENT: *mut Context = core::ptr::null_mut();
+
+trap_asm!(
     r#"
     .syntax unified
     .section .text.trap, "ax", %progbits
-    .macro ENTER kind
-    mrs r0, psp
-    mrs r3, psplim              @ r3 is saved by hardware, so it is free
-    stmdb r0!, {{r3-r11, lr}}
-    movs r1, #\kind
-    bl handle_trap
-    b resume
-    .endm
-
-    .globl svc_entry
-    .type svc_entry, %function
+    .globl trap_entry
+    .type trap_entry, %function
     .thumb_func
-svc_entry:
-    tst lr, #4                  @ not from a task: priorities are broken
+trap_entry:
+    tst lr, #4                  @ not from a task: a fault in the kernel
     beq.w fault_entry
-    ENTER 0
-resume:                         @ r0 = frame of the task to run
-    ldmia r0!, {{r3-r11, lr}}
-    msr psplim, r3              @ before PSP, which must never be below it
-    msr psp, r0
+    ldr r0, =CURRENT            @ r0 to r3 are saved by hardware, so they are free
+    ldr r0, [r0]
+    @ SAVE, with the save area in r0
+"#,
+    [0 1 2 3 4 5 6 7 8 9 10],
+    r#"
+    bl handle_trap              @ returns the save area of the task to run
+    @ RESTORE, with the save area in r0
+"#,
+    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14],
+    r#"
     bx lr
-
-    .globl systick_entry
-    .type systick_entry, %function
-    .thumb_func
-systick_entry:
-    tst lr, #4
-    beq.w fault_entry
-    ENTER 1
-
-    .globl irq_entry
-    .type irq_entry, %function
-    .thumb_func
-irq_entry:
-    tst lr, #4
-    beq.w fault_entry
-    ENTER 2
     .ltorg
 "#
 );
 
 /// Return to Secure Thread mode on PSP, with a basic (no FP) stack frame.
-const EXC_RETURN_THREAD_PSP: u32 = 0xffff_fffd;
-/// Kept free below PSPLIM: `ENTER` saves 40 bytes without a limit check, and
-/// the canary of `tasks` lies at the very bottom.
-const STACK_RESERVE: u32 = 64;
-const XPSR_THUMB: u32 = 1 << 24;
+const EXC_RETURN_THREAD_PSP: usize = 0xffff_fffd;
+const XPSR_THUMB: usize = 1 << 24;
+const CONTROL_UNPRIVILEGED: usize = 1 << 0;
 /// Thread mode uses PSP.
-const CONTROL_SPSEL: u32 = 1 << 1;
+const CONTROL_SPSEL: usize = 1 << 1;
 
 const SHPR2: *mut u32 = 0xE000_ED1C as *mut u32;
 const SHPR3: *mut u32 = 0xE000_ED20 as *mut u32;
-/// The lowest priority on every implementation, for all kernel entries.
+/// The lowest priority on every implementation, for all kernel entries but
+/// faults. Those keep priority 0, which they have after reset.
 const KERNEL_PRIORITY: u32 = 0xff;
 
-/// Build the first frame of a task at the top of its stack.
-///
+const SHCSR: *mut u32 = 0xE000_ED24 as *mut u32;
+/// MemManage, BusFault, UsageFault and SecureFault.
+const SHCSR_FAULTS_ENABLE: u32 = 0b1111 << 16;
+const SHCSR_SVCALL_PENDED: u32 = 1 << 15;
+
 /// # Safety
-/// The two pointers must be the 8-byte aligned ends of an unused, writable stack.
-pub unsafe fn init_frame(stack_bottom: *mut u8, stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mut Frame {
-    let frame = stack_top.cast::<Frame>().sub(1);
-    frame.write(Frame {
-        psplim: stack_bottom as u32 + STACK_RESERVE,
-        r4_r11: [0; 8],
-        exc_return: EXC_RETURN_THREAD_PSP,
-        r0: 0,
-        r1: 0,
-        r2: 0,
-        r3_r12_lr: [0; 3],
-        pc: entry as usize as u32 & !1,
-        xpsr: XPSR_THUMB,
-    });
-    frame
+/// `context` must be writable. `stack` must be unused, writable memory, with
+/// 8-byte aligned ends.
+pub unsafe fn init_context(context: *mut Context, stack: Range, entry: extern "C" fn() -> !, privileged: bool) {
+    let frame = (stack.end as *mut Frame).sub(1);
+    frame.write(Frame { r0_r3: [0; 4], r12: 0, lr: 0, pc: entry as usize & !1, xpsr: XPSR_THUMB });
+    let mut words = [0; V8M_SAVE_AREA];
+    words[V8M_SP] = frame as usize;
+    words[V8M_SP_LIMIT] = stack.start;
+    words[V8M_EXC_RETURN] = EXC_RETURN_THREAD_PSP;
+    words[V8M_CONTROL] = CONTROL_SPSEL | if privileged { 0 } else { CONTROL_UNPRIVILEGED };
+    context.write(Context(words));
+}
+
+pub const PROTECTION_UNIT: usize = 32;
+
+const MPU_CTRL: *mut u32 = 0xE000_ED94 as *mut u32;
+/// On, and privileged code may use the whole default memory map besides.
+const MPU_CTRL_ENABLE_PRIVDEFENA: u32 = 0b101;
+const MPU_RNR: *mut usize = 0xE000_ED98 as *mut usize;
+const MPU_RBAR: *mut usize = 0xE000_ED9C as *mut usize;
+const MPU_RLAR: *mut usize = 0xE000_EDA0 as *mut usize;
+const MPU_MAIR0: *mut u32 = 0xE000_EDC0 as *mut u32;
+/// Attribute 0: normal memory, not cacheable.
+const MAIR_NORMAL: u32 = 0x44;
+
+const STACK_REGION: usize = 3;
+
+unsafe fn set_region(number: usize, range: Range, access: Access) {
+    const NEVER_EXECUTE: usize = 1;
+    const UNPRIVILEGED: usize = 1 << 1;
+    const READ_ONLY: usize = 1 << 2;
+    let permissions = UNPRIVILEGED
+        | match access {
+            Access::Code => READ_ONLY,
+            Access::Read => READ_ONLY | NEVER_EXECUTE,
+            Access::ReadWrite => NEVER_EXECUTE,
+        };
+    MPU_RNR.write_volatile(number);
+    MPU_RLAR.write_volatile(0); // off, so that no mixture is ever in force
+    MPU_RBAR.write_volatile(range.start | permissions);
+    if range.start < range.end {
+        // The last address, with its low bits replaced by the enable bit.
+        MPU_RLAR.write_volatile((range.end - 1) & !(PROTECTION_UNIT - 1) | 1);
+    }
+    asm!("dsb", "isb");
+}
+
+/// # Safety
+/// Call only from the kernel, before it resumes the task with this stack.
+pub unsafe fn grant_stack(stack: Range) {
+    set_region(STACK_REGION, stack, Access::ReadWrite);
 }
 
 /// Start the tick and enter the first task. The vector table is already live.
 ///
 /// # Safety
-/// Call once, with interrupts masked, and with a frame from `init_frame`.
-pub unsafe fn start(first: *mut Frame) -> ! {
+/// Call once, with interrupts masked, and with a context from `init_context`.
+pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
+    MPU_MAIR0.write_volatile(MAIR_NORMAL);
+    for (number, &(range, access)) in regions.iter().enumerate() {
+        set_region(number, range, access);
+    }
+    MPU_CTRL.write_volatile(MPU_CTRL_ENABLE_PRIVDEFENA);
+    SHCSR.write_volatile(SHCSR.read_volatile() | SHCSR_FAULTS_ENABLE);
     SHPR2.write_volatile(SHPR2.read_volatile() | KERNEL_PRIORITY << 24);
     SHPR3.write_volatile(SHPR3.read_volatile() | KERNEL_PRIORITY << 24);
     timer::start();
+    CURRENT = first;
+    let words = &(*first).0;
+    let frame = words[V8M_SP] as *const Frame;
     // Become the first task: Thread mode on its empty PSP. MSP is then free for
     // the kernel. From `cpsie` on, interrupts find a task running, as always.
+    // Privilege goes last, because `cpsie` needs it. An interrupt in between
+    // takes it away as well, and then the second write has no effect.
     asm!(
-        "msr psp, {top}",
         "msr psplim, {limit}",
+        "msr psp, {top}",
         "msr control, {spsel}",
         "isb",
         "ldr {top}, =__stack_top",
         "msr msp, {top}",
         "dsb",
         "cpsie i",
+        "msr control, {control}",
+        "isb",
         "bx {entry}",
-        top = in(reg) first.add(1),
-        limit = in(reg) (*first).psplim,
+        limit = in(reg) words[V8M_SP_LIMIT],
+        top = in(reg) frame.add(1),
         spsel = in(reg) CONTROL_SPSEL,
-        entry = in(reg) (*first).pc | 1,
+        control = in(reg) words[V8M_CONTROL],
+        entry = in(reg) (*frame).pc | 1,
         options(noreturn)
     )
 }
 
-const CFSR_STKOF: u32 = 1 << 20;
-/// MSTKERR and STKERR: there is no stacked frame to read.
-const CFSR_STACKING_FAILED: u32 = 1 << 4 | 1 << 12;
+const CFSR: *mut u32 = 0xE000_ED28 as *mut u32;
+const HFSR: *mut u32 = 0xE000_ED2C as *mut u32;
+const MMFAR: *const usize = 0xE000_ED34 as *const usize;
+const BFAR: *const usize = 0xE000_ED38 as *const usize;
 
-#[no_mangle]
-extern "C" fn fault(exc_return: u32) -> ! {
-    let (ipsr, psp): (u32, *const u32);
-    // SAFETY: reads special registers, the fault status, and the frame that
-    // the hardware stacked if a task was running.
-    unsafe {
-        asm!("mrs {}, ipsr", "mrs {}, psp", out(reg) ipsr, out(reg) psp);
-        let cfsr = (0xE000_ED28 as *const u32).read_volatile();
-        if exc_return & 4 != 0 {
-            if cfsr & CFSR_STKOF != 0 {
-                crate::tasks::stack_overflow();
-            }
-            if cfsr & CFSR_STACKING_FAILED != 0 {
-                panic!("trap: exception={ipsr} cfsr={cfsr:#x} psp={psp:?}");
-            }
-            panic!("trap: exception={ipsr} cfsr={cfsr:#x} pc={:#x}", psp.add(6).read());
-        }
-        panic!("fault in kernel: exception={ipsr} cfsr={cfsr:#x}");
-    }
+fn exception_number() -> usize {
+    let ipsr: usize;
+    // SAFETY: only reads a special register.
+    unsafe { asm!("mrs {}, ipsr", out(reg) ipsr) };
+    ipsr
 }
 
 #[no_mangle]
-unsafe extern "C" fn handle_trap(frame: *mut Frame, kind: u32) -> *mut Frame {
-    let why = match kind {
-        0 => Entered::Syscall {
-            number: (*frame).r3_r12_lr[0] as usize,
-            args: [(*frame).r0 as usize, (*frame).r1 as usize, (*frame).r2 as usize],
-        },
-        1 => {
-            if !timer::ack() {
-                return frame;
-            }
-            Entered::Tick
-        }
-        _ => {
-            let ipsr: u32;
-            asm!("mrs {}, ipsr", out(reg) ipsr);
-            Entered::Interrupt(ipsr as usize - 16)
-        }
+extern "C" fn kernel_fault() -> ! {
+    // SAFETY: reads the fault status.
+    let cfsr = unsafe { CFSR.read_volatile() };
+    panic!("fault: exception={} cfsr={cfsr:#x}", exception_number());
+}
+
+/// What a fault of the running task was about. Clears the fault status.
+unsafe fn take_fault() -> Fault {
+    const IACCVIOL: u32 = 1 << 0;
+    const DACCVIOL: u32 = 1 << 1;
+    const MMARVALID: u32 = 1 << 7;
+    const PRECISERR: u32 = 1 << 9;
+    const BFARVALID: u32 = 1 << 15;
+    const UNDEFINSTR_INVSTATE: u32 = 0b11 << 16;
+    const STKOF: u32 = 1 << 20;
+    /// Stacking or unstacking failed, so there is no frame to read.
+    const NO_FRAME: u32 = 0b11 << 3 | 0b11 << 11 | STKOF;
+
+    let cfsr = CFSR.read_volatile();
+    let address = if cfsr & MMARVALID != 0 {
+        Some(MMFAR.read_volatile())
+    } else if cfsr & BFARVALID != 0 {
+        Some(BFAR.read_volatile())
+    } else {
+        None
     };
-    kernel_entry(frame, why)
+    CFSR.write_volatile(cfsr);
+    HFSR.write_volatile(HFSR.read_volatile());
+    // If the task made a system call for which there was no room on its stack,
+    // the call is still pending. The next task must not make it instead.
+    SHCSR.write_volatile(SHCSR.read_volatile() & !SHCSR_SVCALL_PENDED);
+
+    let what = if cfsr & STKOF != 0 {
+        "stack overflow"
+    } else if cfsr & IACCVIOL != 0 {
+        "cannot execute"
+    } else if cfsr & (DACCVIOL | PRECISERR) != 0 {
+        "cannot access"
+    } else if cfsr & UNDEFINSTR_INVSTATE != 0 {
+        "illegal instruction"
+    } else if cfsr & NO_FRAME != 0 {
+        "bad stack pointer"
+    } else {
+        "exception"
+    };
+    let pc = if cfsr & NO_FRAME != 0 { 0 } else { pc(CURRENT) };
+    Fault { what, pc, address }
+}
+
+#[no_mangle]
+unsafe extern "C" fn handle_trap() -> *mut Context {
+    const SVCALL: usize = 11;
+    const SYSTICK: usize = 15;
+    let why = match exception_number() {
+        SVCALL => {
+            let [a, b, c, number] = (*frame(CURRENT)).r0_r3;
+            Entered::Syscall { number, args: [a, b, c] }
+        }
+        SYSTICK if !timer::ack() => return CURRENT,
+        SYSTICK => Entered::Tick,
+        n if n >= 16 => Entered::Interrupt(n - 16),
+        _ => Entered::Fault(take_fault()),
+    };
+    CURRENT = kernel_entry(why);
+    CURRENT
 }
 
 pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
@@ -188,27 +268,29 @@ pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
     [a, b]
 }
 
+/// The task chose this address, but the hardware wrote the frame there with the
+/// task's own rights, so it is memory that the task may write.
+unsafe fn frame(context: *mut Context) -> *mut Frame {
+    (*context).0[V8M_SP] as *mut Frame
+}
+
 /// # Safety
-/// `frame` must be the saved context of a task inside `syscall`.
-pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
-    (*frame).r0 = a as u32;
-    (*frame).r1 = b as u32;
+/// `context` must be that of a task inside `syscall`.
+pub unsafe fn set_result(context: *mut Context, [a, b]: [usize; 2]) {
+    (*frame(context)).r0_r3[0] = a;
+    (*frame(context)).r0_r3[1] = b;
+}
+
+/// # Safety
+/// `context` must be that of a task with a complete frame.
+pub unsafe fn pc(context: *mut Context) -> usize {
+    (*frame(context)).pc
 }
 
 /// Mask interrupts for good; used when panicking.
 pub fn mask_interrupts() {
     // SAFETY: sets PRIMASK only.
     unsafe { asm!("cpsid i") };
-}
-
-/// Run `f` with interrupts masked.
-pub fn masked<T>(f: impl FnOnce() -> T) -> T {
-    let old: u32;
-    // SAFETY: sets PRIMASK, then restores it.
-    unsafe { asm!("mrs {}, primask", "cpsid i", out(reg) old) };
-    let result = f();
-    unsafe { asm!("msr primask, {}", in(reg) old) };
-    result
 }
 
 pub fn wait_for_interrupt() {

@@ -8,7 +8,7 @@
 //! - `uart::{RX_IRQ, listen, read}`: receive from the console by interrupt.
 //!
 //! `init` prepares the console for output. `putc` returns false, without effect,
-//! while there is no room; call it with interrupts masked.
+//! while there is no room. All of this is for the kernel: tasks cannot reach devices.
 
 /// Timer ticks per second.
 pub const TICK_HZ: u64 = 1000;

@@ -31,6 +31,13 @@ strict() {
 targets=(riscv32imac-unknown-none-elf riscv64imac-unknown-none-elf
     aarch64-unknown-none-softfloat thumbv8m.main-none-eabi)
 
+# Variables of the kernel must not be where tasks can write.
+kernel_data() {
+    local bad
+    bad=$(llvm-nm -n "$1" | sed -n '/ __app_start$/,/ __app_end$/p' | grep -E '8firmware|11kernel_core') || return 0
+    echo "FAIL: $1: kernel variables outside of .bss.kernel:"; echo "$bad"; return 1
+}
+
 # Build every target in one cargo run, then test them in parallel. Both profiles
 # are tested: optimization can expose mistakes in assembly and volatile accesses.
 firmware() {
@@ -38,6 +45,8 @@ firmware() {
     cargo build -q -p firmware --locked "${targets[@]/#/--target=}" || return 1
     cargo build -q -p firmware --locked --release "${targets[@]/#/--target=}" || return 1
     for t in "${targets[@]}"; do
+        kernel_data "target/$t/debug/stress" || return 1
+        kernel_data "target/$t/release/stress" || return 1
         { scripts/qemu-test.py --elf-dir "target/$t/debug" && scripts/qemu-test.py --elf-dir "target/$t/release"
         } >"$logs/$t" 2>&1 & pids+=($!)
     done

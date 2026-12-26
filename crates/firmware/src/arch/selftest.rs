@@ -1,10 +1,11 @@
-//! Register-integrity tasks, used to test the context switch.
+//! Tests of the context switch: its machine code, and register-integrity tasks.
 //!
 //! Each port defines `reg_task_a` and `reg_task_b` in assembly. Each keeps a
 //! distinct constant (`SEEDS[i]` + register number) in every register,
 //! re-checks them forever while it is preempted, and counts its loops in
 //! `REG_LOOPS_A` or `REG_LOOPS_B`. A corrupted register executes an
-//! instruction that traps, which is reported as a panic.
+//! instruction that traps, which is reported as a fault.
+use super::{RESTORE, SAVE};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 // On 64-bit targets the upper halves are distinct too, so a 32-bit save is caught.
@@ -36,4 +37,18 @@ pub extern "C" fn task_b() -> ! {
 /// Completed check loops of each task.
 pub fn loops() -> (u32, u32) {
     (REG_LOOPS_A.load(Relaxed), REG_LOOPS_B.load(Relaxed))
+}
+
+/// Compare the machine code of the context programs with what the assembler
+/// makes of the same instructions, written down in each port's `selftest`.
+pub fn check_encoding() {
+    extern "C" {
+        static expected_save: [u32; SAVE.len()];
+        static expected_restore: [u32; RESTORE.len()];
+    }
+    // SAFETY: defined in assembly, with instructions of 4 bytes.
+    unsafe {
+        assert_eq!((&raw const expected_save).read_unaligned(), SAVE, "SAVE");
+        assert_eq!((&raw const expected_restore).read_unaligned(), RESTORE, "RESTORE");
+    }
 }

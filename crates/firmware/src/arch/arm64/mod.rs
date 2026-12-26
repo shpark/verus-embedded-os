@@ -1,28 +1,30 @@
-//! Armv8-A AArch64 port: EL1 only, MMU off, no FP/SIMD.
+//! Armv8-A AArch64 port, no FP/SIMD. The kernel runs at EL1, tasks at EL0,
+//! except for the idle task.
 //!
-//! Tasks run at EL1 on `SP_EL0` (EL1t); the kernel runs at EL1 on `SP_EL1`
-//! (EL1h). An exception switches to the kernel stack by itself, and the vector
-//! it takes tells a task (first group) from the kernel (second group), so a
-//! fault in the kernel is recognised directly. Interrupts stay masked from
-//! exception entry to `eret`.
+//! The kernel uses `SP_EL1`, and tasks `SP_EL0`. While a task runs, `SP_EL1`
+//! points to its save area. An exception switches to it by itself, and the
+//! vector it takes tells a task from the kernel, so a fault in the kernel is
+//! recognised directly. Interrupts stay masked from exception entry to `eret`.
 use crate::board::{irq, timer};
-use crate::tasks::{kernel_entry, Entered};
-use core::arch::{asm, global_asm};
+use crate::tasks::{interrupted, kernel_entry, Entered, Fault};
+use core::arch::asm;
+use kernel_core::context::{PC, SAVE_AREA, STATUS};
+use kernel_core::memory::{Access, Range};
 
 mod boot;
+mod encode;
+mod mmu;
 mod selftest;
 
-/// Saved registers. The layout is known to the assembly below.
-#[repr(C, align(16))]
-pub struct Frame {
-    x: [usize; 31],
-    elr: usize,
-    spsr: usize,
-    _pad: usize,
-}
-const _: () = assert!(core::mem::size_of::<Frame>() == 272);
+pub use encode::{RESTORE, SAVE};
 
-global_asm!(
+/// Words as `kernel_core::context` defines them.
+#[repr(C, align(16))]
+pub struct Context([usize; SAVE_AREA]);
+
+const SP: usize = 31;
+
+trap_asm!(
     r#"
     .section .text.vectors, "ax", @progbits
     .macro VECTOR target
@@ -32,74 +34,42 @@ global_asm!(
     .balign 0x800
     .globl vectors
 vectors:
-    VECTOR task_sync            // from a task: SP_EL0
-    VECTOR task_irq
+    VECTOR sync_entry           // from the idle task: EL1 on SP_EL0
+    VECTOR irq_entry
     VECTOR kernel_trap
     VECTOR kernel_trap
-    .rept 12                    // from the kernel, or from EL0, which is unused
+    .rept 4                     // from the kernel: EL1 on SP_EL1
+    VECTOR kernel_trap
+    .endr
+    VECTOR sync_entry           // from a task: EL0
+    VECTOR irq_entry
+    .rept 6
     VECTOR kernel_trap
     .endr
 
-    .macro ENTER kind
-    stp x0, x1, [sp, #-16]!
-    mrs x0, sp_el0
-    sub x0, x0, #272
-    stp x2, x3, [x0, #16]
-    stp x4, x5, [x0, #32]
-    stp x6, x7, [x0, #48]
-    stp x8, x9, [x0, #64]
-    stp x10, x11, [x0, #80]
-    stp x12, x13, [x0, #96]
-    stp x14, x15, [x0, #112]
-    stp x16, x17, [x0, #128]
-    stp x18, x19, [x0, #144]
-    stp x20, x21, [x0, #160]
-    stp x22, x23, [x0, #176]
-    stp x24, x25, [x0, #192]
-    stp x26, x27, [x0, #208]
-    stp x28, x29, [x0, #224]
-    ldp x2, x3, [sp], #16       // the task's x0 and x1
-    stp x2, x3, [x0]
-    mrs x2, elr_el1
-    mrs x3, spsr_el1
-    stp x30, x2, [x0, #240]
-    str x3, [x0, #256]
-    mov x1, #\kind
-    bl handle_trap
+    // Save the context of the task, with the save area in sp, then call.
+    .macro ENTER handler
+"#,
+    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36],
+    r#"
+    adrp x0, __stack_top
+    add x0, x0, :lo12:__stack_top
+    mov sp, x0
+    bl \handler
     b resume
     .endm
 
-task_sync:
-    ENTER 0
-task_irq:
-    ENTER 1
-
+sync_entry:
+    ENTER handle_sync
+irq_entry:
+    ENTER handle_irq
     .globl resume
-resume:                         // x0 = frame of the task to run
-    adrp x1, __stack_top
-    add x1, x1, :lo12:__stack_top
-    mov sp, x1
-    ldp x30, x2, [x0, #240]
-    ldr x3, [x0, #256]
-    msr elr_el1, x2
-    msr spsr_el1, x3
-    add x1, x0, #272
-    msr sp_el0, x1
-    ldp x2, x3, [x0, #16]
-    ldp x4, x5, [x0, #32]
-    ldp x6, x7, [x0, #48]
-    ldp x8, x9, [x0, #64]
-    ldp x10, x11, [x0, #80]
-    ldp x12, x13, [x0, #96]
-    ldp x14, x15, [x0, #112]
-    ldp x16, x17, [x0, #128]
-    ldp x18, x19, [x0, #144]
-    ldp x20, x21, [x0, #160]
-    ldp x22, x23, [x0, #176]
-    ldp x24, x25, [x0, #192]
-    ldp x26, x27, [x0, #208]
-    ldp x28, x29, [x0, #224]
-    ldp x0, x1, [x0]
+resume:                         // x0 = save area of the task to run
+    mov sp, x0
+    // RESTORE, with the save area in sp
+"#,
+    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36],
+    r#"
     eret
 
 kernel_trap:                    // SP_EL1 may be the problem, so start afresh
@@ -116,32 +86,52 @@ kernel_trap:                    // SP_EL1 may be the problem, so start afresh
 );
 
 extern "C" {
-    fn resume(frame: *mut Frame) -> !;
+    fn resume(context: *mut Context) -> !;
 }
 
-/// EL1 on SP_EL0, all exceptions unmasked.
+/// All exceptions unmasked. EL1 is on SP_EL0 like EL0.
+const SPSR_EL0T: usize = 0b0000;
 const SPSR_EL1T: usize = 0b0100;
-const EC_SVC64: usize = 0x15;
 
-/// Build the first frame of a task at the top of its stack.
-///
 /// # Safety
-/// The two pointers must be the 16-byte aligned ends of an unused, writable stack.
-pub unsafe fn init_frame(_stack_bottom: *mut u8, stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mut Frame {
-    let frame = stack_top.cast::<Frame>().sub(1);
-    frame.write(Frame { x: [0; 31], elr: entry as usize, spsr: SPSR_EL1T, _pad: 0 });
-    frame
+/// `context` must be writable. `stack` must be unused memory, with 16-byte aligned ends.
+pub unsafe fn init_context(context: *mut Context, stack: Range, entry: extern "C" fn() -> !, privileged: bool) {
+    let mut words = [0; SAVE_AREA];
+    words[SP] = stack.end;
+    words[PC] = entry as usize;
+    words[STATUS] = if privileged { SPSR_EL1T } else { SPSR_EL0T };
+    context.write(Context(words));
 }
 
-/// Start the tick and enter the first task. Boot code installed the vectors.
+pub const PROTECTION_UNIT: usize = mmu::PAGE;
+
+#[link_section = ".bss.kernel"]
+static mut STACK: Range = Range { start: 0, end: 0 };
+
+/// # Safety
+/// Call only from the kernel, before it resumes the task with this stack.
+pub unsafe fn grant_stack(stack: Range) {
+    mmu::swap_stack(STACK, stack);
+    STACK = stack;
+}
+
+/// Boot code installed the vectors.
 ///
 /// # Safety
-/// Call once, with interrupts off, and with a frame from `init_frame`.
-pub unsafe fn start(first: *mut Frame) -> ! {
+/// Call once, with interrupts off, and with a context from `init_context`.
+pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
+    extern "C" {
+        static __text_start: u8;
+        static __app_end: u8;
+    }
+    let image = Range { start: &raw const __text_start as usize, end: &raw const __app_end as usize };
+    mmu::enable(image, regions);
+    STACK = regions[3].0;
     timer::start();
     resume(first)
 }
 
+/// `esr_el1`, `elr_el1` and `far_el1`.
 fn syndrome() -> (usize, usize, usize) {
     let (esr, elr, far): (usize, usize, usize);
     // SAFETY: only reads exception registers.
@@ -155,33 +145,44 @@ fn syndrome() -> (usize, usize, usize) {
 #[no_mangle]
 extern "C" fn kernel_fault() -> ! {
     let (esr, elr, far) = syndrome();
-    panic!("fault in kernel: esr={esr:#x} elr={elr:#x} far={far:#x}");
+    panic!("fault: esr={esr:#x} elr={elr:#x} far={far:#x}");
 }
 
+/// Handle an interrupt of a task.
 #[no_mangle]
-unsafe extern "C" fn handle_trap(frame: *mut Frame, is_irq: usize) -> *mut Frame {
-    let why = if is_irq != 0 {
-        let Some(line) = irq::claim() else { return frame };
-        let why = if line == timer::IRQ {
-            if !timer::ack() {
-                irq::complete(line);
-                return frame;
-            }
-            Entered::Tick
-        } else {
-            Entered::Interrupt(line)
-        };
-        let next = kernel_entry(frame, why);
-        irq::complete(line);
-        return next;
+unsafe extern "C" fn handle_irq() -> *mut Context {
+    let Some(line) = irq::claim() else { return interrupted() };
+    let next = if line != timer::IRQ {
+        kernel_entry(Entered::Interrupt(line))
+    } else if timer::ack() {
+        kernel_entry(Entered::Tick)
     } else {
-        let (esr, elr, far) = syndrome();
-        if esr >> 26 & 0x3f != EC_SVC64 {
-            panic!("trap: esr={esr:#x} elr={elr:#x} far={far:#x}");
-        }
-        Entered::Syscall { number: (*frame).x[8], args: [(*frame).x[0], (*frame).x[1], (*frame).x[2]] }
+        interrupted()
     };
-    kernel_entry(frame, why)
+    irq::complete(line);
+    next
+}
+
+/// Handle a system call or fault of a task.
+#[no_mangle]
+unsafe extern "C" fn handle_sync() -> *mut Context {
+    const WRITE: usize = 1 << 6;
+    let (esr, pc, far) = syndrome();
+    let fault = |what, address| Entered::Fault(Fault { what, pc, address });
+    kernel_entry(match esr >> 26 & 0x3f {
+        0x15 => {
+            let words = &(*interrupted()).0;
+            Entered::Syscall { number: words[8], args: [words[0], words[1], words[2]] }
+        }
+        0x00 | 0x0e | 0x18 => fault("illegal instruction", None),
+        0x20 | 0x21 | 0x22 => fault("cannot execute", Some(far)),
+        0x24 | 0x25 if esr & WRITE != 0 => fault("cannot write", Some(far)),
+        0x24 | 0x25 => fault("cannot read", Some(far)),
+        0x26 => fault("misaligned stack pointer", None),
+        0x07 => fault("floating point is not available", None),
+        0x3c => fault("breakpoint", None),
+        _ => fault("unexpected exception", None),
+    })
 }
 
 pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
@@ -191,26 +192,22 @@ pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
 }
 
 /// # Safety
-/// `frame` must be the saved context of a task inside `syscall`.
-pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
-    (*frame).x[0] = a;
-    (*frame).x[1] = b;
+/// `context` must be that of a task inside `syscall`.
+pub unsafe fn set_result(context: *mut Context, [a, b]: [usize; 2]) {
+    (*context).0[0] = a;
+    (*context).0[1] = b;
+}
+
+/// # Safety
+/// `context` must be initialised.
+pub unsafe fn pc(context: *mut Context) -> usize {
+    (*context).0[PC]
 }
 
 /// Mask interrupts for good; used when panicking.
 pub fn mask_interrupts() {
     // SAFETY: sets PSTATE.I and PSTATE.F only.
     unsafe { asm!("msr daifset, #3") };
-}
-
-/// Run `f` with interrupts masked.
-pub fn masked<T>(f: impl FnOnce() -> T) -> T {
-    let old: usize;
-    // SAFETY: sets PSTATE.I and PSTATE.F, then restores them.
-    unsafe { asm!("mrs {}, daif", "msr daifset, #3", out(reg) old) };
-    let result = f();
-    unsafe { asm!("msr daif, {}", in(reg) old) };
-    result
 }
 
 pub fn wait_for_interrupt() {

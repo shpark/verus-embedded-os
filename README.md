@@ -8,20 +8,24 @@ Armv8-M, in QEMU, on one core.
 - Sleep, counting semaphores, message queues, and mutexes with priority inheritance
 - Time limits on every blocking call
 - Interrupt handlers that wake tasks through semaphores and queues
+- Tasks run unprivileged behind PMP, MPU or page tables; a fault stops only the task that caused it
 - No heap: tasks and kernel objects are static
 
 ![Layers of the kernel](docs/figures/layers.svg)
 
 Only the grey part is verified: scheduling, blocking, time limits, hand-over and
-priority inheritance follow a written specification. Boot, traps and context switches are
-tested, not proven. All tasks run privileged, without isolation. This is a research
-project and not ready for products.
+priority inheritance follow a written specification. So do the instructions that save and
+restore tasks, and the choice of what memory each task may access. Boot, the rest of the
+trap handlers and the programming of the hardware are tested, not proven. This is a
+research project and not ready for products.
 
 ## Use
 
     scripts/install-verus.sh     # pinned Verus and Rust toolchain (x86-64 Linux)
     scripts/check.sh             # verify, build, and run all tests in QEMU
-    . scripts/env.sh && scripts/mutants.py   # check that the proofs reject planted bugs
+    . scripts/env.sh
+    scripts/mutants.py           # check that the proofs reject planted bugs
+    scripts/firmware-mutants.py  # and that the tests do
 
     cargo run -p firmware --bin mutex --target thumbv8m.main-none-eabi
 
@@ -44,7 +48,11 @@ without waiting, such as `EVENTS.try_receive()`. An interrupt handler passes on
 what a device delivers:
 
 ```rust
-firmware::app!(tasks: [(2, reader)], interrupts: [(uart::RX_IRQ, received)]);
+firmware::app!(
+    tasks: [(2, reader)],
+    interrupts: [(uart::RX_IRQ, received)],
+    setup: uart::listen, // tasks cannot reach devices
+);
 
 fn received(interrupt: &mut Interrupt) {
     while let Some(byte) = uart::read() {

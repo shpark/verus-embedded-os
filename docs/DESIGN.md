@@ -6,13 +6,14 @@ mutexes and message queues. Everything is allocated statically.
 
 ![Layers of the kernel](figures/layers.svg)
 
-Only the grey part is verified. It has no `unsafe` code and never touches hardware.
+Only the grey part is verified. It has no `unsafe` code and never touches hardware. It also
+supplies the instructions that save and restore a task, and the memory regions of each task.
 
 ## Kernel entries
 
 A timer tick, a device interrupt or a system call enters the kernel. The architecture layer saves the
-context of the running task, `Kernel::step` updates the kernel state and picks a
-task, and the architecture layer restores that task's context.
+context of the running task, `Dispatcher` updates the kernel state and picks a
+task, and the architecture layer restores that task's context. So does a fault of a task.
 
 ![A tick preempts a task](figures/preemption.svg)
 
@@ -21,8 +22,32 @@ step of the verified state machine. Grey: running. Empty box: ready. Illustrativ
 
 ![Saved context of a task](figures/frames.svg)
 
-Each port keeps the whole context on the task's own stack, so a context is one
-pointer. Grey: written by the hardware on exception entry.
+Each task has a save area in kernel memory. No port trusts the task's stack pointer.
+Grey: written by the hardware, with the rights of the task, on the task's own stack.
+
+The programs that save and restore a context are lists of instructions in
+`context.rs`. Verus checks them against a small model of the machine: a task goes on
+with exactly the registers it had, whatever ran in between, if its save area was left
+alone. Saving writes nothing but that area. The firmware
+encodes these same lists into its trap handlers.
+
+## Isolation
+
+Tasks run unprivileged, and the memory protection of the CPU limits them: PMP on
+RISC-V, page tables on arm64, the MPU on Armv8-M.
+
+![What a task can access](figures/memory.svg)
+
+`Layout::regions` decides what a task gets, and is proven to give no access to the
+kernel's memory or to another task's stack. The layout comes from the linker, and is
+checked at boot. Tasks reach the kernel, the console and the clock only by system call.
+They share the variables of the application, so isolation is
+between a task and the kernel, and between stacks, not between the data of two tasks.
+
+A task that breaks the rules, panics, or makes an unknown system call is reported and
+stopped for good. No other task and no kernel object changes. A mutex that it held
+stays locked, since the data behind it may be inconsistent; use a time limit where
+that matters. A fault inside the kernel or an interrupt handler stops the system.
 
 ## Task states
 
@@ -32,6 +57,7 @@ pointer. Grey: written by the hardware on exception entry.
   moment, so the delay lies between `n - 1` and `n` periods.
 - A task blocks when it asks for something unavailable: a unit of an empty
   semaphore, a held mutex, room in a full queue, or a message from an empty one.
+- A task that ends or is stopped never runs again.
 - When it becomes available, it goes straight to the waiter with the highest
   priority, or the one waiting longest if several share it. No other task can
   take it in between.
@@ -91,6 +117,10 @@ derives from `next` alone:
 | No semaphore unit is lost or made up | `units_are_conserved` |
 | The result of a call does not change before the task sees it | `result_is_stable` |
 | An interrupt handler's event does not disturb the interrupted task | `interrupt_is_transparent` |
+| A saved context is restored exactly, and saving touches nothing else | `context::riscv_context_survives`, `arm64_context_survives`, `v8m_context_survives` |
+| A task cannot access the kernel's memory or another stack, nor execute what any task can write | `memory::tasks_are_isolated` |
+| Each call gets its result exactly once | `Dispatcher::call`, `resume` |
+| A stopped task never runs again, and its stop changes nothing else | `stopped_for_good`, `stop_is_contained` |
 | No task waits for something that is available | `no_lost_wakeup` |
 | While a mutex holder is ready, nothing less urgent than any of its waiters runs | `no_priority_inversion` |
 | A boost ends with its cause | `no_stale_boost` |
@@ -102,11 +132,14 @@ or step. A task that waits for room enters its message when it stops waiting, so
 waiting senders go by priority and not by the time of their call.
 
 The method is refinement of an abstract state machine, with an inductive invariant.
-Inside the kernel nothing runs concurrently, so no separation logic is needed. It
-would be for more cores, or to verify the trap handlers and stacks.
+Inside the kernel nothing runs concurrently, so no separation logic is needed. The
+proof about contexts uses its central idea by hand: it names the memory that a program
+writes, and all else is unchanged. More cores would need the real thing.
 
 `scripts/mutants.py` plants bugs in the kernel, one at a time, and checks that
 the proofs reject each one. Some weaken the specification instead: since an event
-has exactly one outcome, a clause that goes missing is noticed. The practice of
+has exactly one outcome, a clause that goes missing is noticed.
+`scripts/firmware-mutants.py` does the same to the unverified firmware, where the QEMU
+tests must notice. The practice of
 checking specifications this hard, and several of the theorems, were prompted by
 the [verification of xv6](https://arxiv.org/abs/2609.04043). [TRUSTED.md](TRUSTED.md) lists what the proofs do not cover.

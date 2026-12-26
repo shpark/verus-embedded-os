@@ -8,7 +8,7 @@
 #![no_main]
 
 use firmware::arch::selftest;
-use firmware::{board, println, tasks};
+use firmware::{println, tasks};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 const SLEEP_TICKS: u32 = 5;
@@ -63,6 +63,7 @@ extern "C" fn low() -> ! {
 }
 
 extern "C" fn monitor() -> ! {
+    selftest::check_encoding();
     let start = tasks::ticks();
     // Wait for progress too: after a host stall, many ticks can arrive at once.
     // A task that never runs shows up as a timeout.
@@ -74,5 +75,5 @@ extern "C" fn monitor() -> ! {
         tasks::yield_now();
     }
     println!("verus-kernel: context switch ok");
-    board::exit(0)
+    tasks::shutdown(0)
 }

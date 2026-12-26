@@ -51,6 +51,9 @@ pub enum Event {
     Send(usize, usize, Limit),
     /// Take the oldest message from a queue; block while it is empty.
     Receive(usize, Limit),
+    /// The running task ends, or is stopped because of a fault. Mutexes that it
+    /// holds stay locked. Refused for the idle task.
+    Stop,
     /// An interrupt handler gives a unit to a semaphore. Dropped unless `accepts`.
     Signal(usize),
     /// An interrupt handler appends a message to a queue. Dropped unless `accepts`.
@@ -67,6 +70,8 @@ pub enum Wait {
     Room(usize),
     /// A message in a queue.
     Message(usize),
+    /// The task has stopped.
+    Forever,
 }
 
 /// Outcome of a task's last system call on an object.
@@ -148,6 +153,7 @@ pub open spec fn inherited(s: State, prio: Seq<int>) -> bool {
 pub open spec fn wait_ok(s: State, t: int) -> bool {
     match s.wait[t] {
         Wait::Nothing => true,
+        Wait::Forever => s.limit[t] is None,
         Wait::Semaphore(i) => i < MAX_SEMAPHORES && s.semaphores[i as int] == 0,
         Wait::Mutex(i) => i < MAX_MUTEXES && (s.owners[i as int] matches Some(o) && o != t),
         Wait::Room(i) => i < MAX_QUEUES && s.queues[i as int].len() == QUEUE_CAPACITY,
@@ -428,6 +434,14 @@ pub open spec fn receive(pre: State, q: usize, limit: Limit, post: State) -> boo
     }
 }
 
+pub open spec fn stop(pre: State, post: State) -> bool {
+    post == if pre.current() == IDLE {
+        pre.finish(Status::Refused)
+    } else {
+        pre.block(Wait::Forever, 0, None)
+    }
+}
+
 /// What an event does, before priorities and the running task are updated.
 pub open spec fn effect(pre: State, event: Event, post: State) -> bool {
     match event {
@@ -444,6 +458,7 @@ pub open spec fn effect(pre: State, event: Event, post: State) -> bool {
         Event::Unlock(m) => unlock(pre, m, post),
         Event::Send(q, message, limit) => send(pre, q, message, limit, post),
         Event::Receive(q, limit) => receive(pre, q, limit, post),
+        Event::Stop => stop(pre, post),
         Event::Signal(i) => signal(pre, i, post),
         Event::Post(q, message) => post_message(pre, q, message, post),
     }

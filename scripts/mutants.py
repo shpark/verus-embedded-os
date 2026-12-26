@@ -12,7 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 JOBS = int(os.environ.get("MUTANT_JOBS", min(8, (os.cpu_count() or 4) // 4 or 1)))
 
-# name: (file, original text, planted bug). The text must occur exactly once.
+# name: (file, original text, planted bug, occurrences if not one). In context.rs and
+# memory.rs the bug goes into the code and its description alike, so that only the
+# theorems can notice.
 MUTANTS = {
     "lowest-priority": ("sched.rs", "if self.prio[self.queue[i]] > self.prio[self.queue[best]]", "if self.prio[self.queue[i]] < self.prio[self.queue[best]]"),
     "not-fifo": ("sched.rs", "if self.prio[self.queue[i]] > self.prio[self.queue[best]]", "if self.prio[self.queue[i]] >= self.prio[self.queue[best]]"),
@@ -49,6 +51,24 @@ MUTANTS = {
     "spec-any-equal-task": ("sched.rs", "            &&& forall|j: int| 0 <= j < k ==> prio[#[trigger] q[j]] < prio[t]\n", ""),
     "spec-any-boost": ("spec.rs", "    &&& forall|t: int| 0 <= t < prio.len() ==> #[trigger] justified(s, prio, t)\n", ""),
     "idle-blocks": ("kernel.rs", "if i >= MAX_SEMAPHORES || self.sched.current() == IDLE {\n            self.finish(Status::Refused);\n        } else if", "if i >= MAX_SEMAPHORES {\n            self.finish(Status::Refused);\n        } else if"),
+    "stop-idle": ("kernel.rs", "Event::Stop => if self.sched.current() == IDLE {", "Event::Stop => if false {"),
+    "stop-lets-go-on": ("kernel.rs", "self.wait_for(Wait::Forever, 0, None);", "self.finish(Status::Done);"),
+    "spec-stop-wakes": ("spec.rs", "Wait::Forever => s.limit[t] is None,", "Wait::Forever => true,"),
+    "riscv-lost-scratch": ("context.rs", "Op::ReadSys { reg: 1, sys: Sys::Scratch }", "Op::ReadSys { reg: 1, sys: Sys::Pc }", 2),
+    "riscv-slot-clash": ("context.rs", "Op::Store { reg: 1, slot: STATUS }", "Op::Store { reg: 1, slot: PC }", 2),
+    "riscv-base-overwritten": ("context.rs", "Op::WriteSys { sys: Sys::Scratch, reg: 31 }", "Op::Load { reg: 31, slot: 31 }", 2),
+    "arm64-pc-before-save": ("context.rs", "Op::ReadSys { reg: 0, sys: Sys::Status }", "Op::ReadSys { reg: 0, sys: Sys::Pc }", 2),
+    "arm64-no-stack-pointer": ("context.rs", "Op::WriteSys { sys: Sys::Sp, reg: 0 }", "Op::WriteSys { sys: Sys::Pc, reg: 0 }", 2),
+    "arm64-outside-area": ("context.rs", "Op::Store { reg: 0, slot: STATUS }", "Op::Store { reg: 0, slot: SAVE_AREA }", 2),
+    "v8m-limit-overwritten": ("context.rs", "Op::Store { reg: 14, slot: V8M_EXC_RETURN }", "Op::Store { reg: 14, slot: V8M_SP_LIMIT }", 2),
+    "v8m-control-lost": ("context.rs", "Op::WriteSys { sys: Sys::Control, reg: 1 }", "Op::WriteSys { sys: Sys::SpLimit, reg: 1 }", 2),
+    "writable-constants": ("memory.rs", "(self.rodata, Access::Read)", "(self.rodata, Access::ReadWrite)", 2),
+    "executable-data": ("memory.rs", "(self.data, Access::ReadWrite)", "(self.data, Access::Code)", 2),
+    "stack-of-neighbour": ("memory.rs", "start + self.stack_size }", "start + self.stack_size + self.unit }"),
+    "unchecked-overlap": ("memory.rs", " && self.kernel.apart(self.data)", ""),
+    "unchecked-stacks": ("memory.rs", "\n            && self.kernel.apart(self.stacks)", ""),
+    "result-not-owed": ("dispatcher.rs", "!matches!(event, Event::Yield | Event::Sleep(_) | Event::Stop)", "!matches!(event, Event::Yield | Event::Sleep(_) | Event::Stop | Event::Lock(..))"),
+    "result-twice": ("dispatcher.rs", "        self.owed[task.index] = false;\n", ""),
 }
 
 
@@ -61,13 +81,13 @@ def verify(tree):
 
 
 def run(name, base):
-    file, old, new = MUTANTS[name]
+    file, old, new, *count = MUTANTS[name]
     tree = base / name
     shutil.copytree(ROOT, tree, ignore=lambda d, names: {".git", ".worktrees", "target"} & set(names) if Path(d) == ROOT else set())
     shutil.copytree(ROOT / "target/verus", tree / "target/verus", symlinks=True)
     path = tree / "crates/kernel-core/src" / file
     text = path.read_text()
-    if text.count(old) != 1:
+    if text.count(old) != (count or [1])[0]:
         return False, f"BROKEN MUTANT: text occurs {text.count(old)} times in {file}"
     path.write_text(text.replace(old, new))
     code, result, err = verify(tree)

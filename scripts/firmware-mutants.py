@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Check that the QEMU tests have teeth: plant one bug at a time in a copy of the
+firmware, which is not verified, and require that a test fails.
+
+Usage: scripts/firmware-mutants.py [NAME...]     (default: all; needs `. scripts/env.sh`)
+"""
+import os, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+JOBS = int(os.environ.get("MUTANT_JOBS", min(6, (os.cpu_count() or 4) // 4 or 1)))
+RV32, RV64 = "riscv32imac-unknown-none-elf", "riscv64imac-unknown-none-elf"
+ARM64, V8M = "aarch64-unknown-none-softfloat", "thumbv8m.main-none-eabi"
+
+GRANT = "    if next.index != current {\n        arch::grant_stack(system.layout.stack(next.index));\n    }\n"
+
+# name: (target, file, original text, planted bug). The text must occur exactly once.
+MUTANTS = {
+    "riscv-stack-not-granted": (RV32, "tasks.rs", GRANT, ""),
+    "arm64-stack-not-granted": (ARM64, "tasks.rs", GRANT, ""),
+    "v8m-stack-not-granted": (V8M, "tasks.rs", GRANT, ""),
+    "result-to-caller": (RV64, "tasks.rs", "arch::set_result(context(next.index), [code", "arch::set_result(context(current), [code"),
+    "fault-not-stopped": (RV64, "tasks.rs", "            dispatcher.call(Event::Stop);", "            dispatcher.call(Event::Yield);"),
+    "bad-layout": (RV32, "tasks.rs", "stacks: Range { start: stacks, end: stacks +", "stacks: Range { start: stacks, end: stacks + 4096 +"),
+    "riscv-privileged-tasks": (RV32, "arch/riscv/mod.rs", "if privileged { MSTATUS_MPP_M } else { 0 }", "MSTATUS_MPP_M"),
+    "riscv-writable-constants": (RV64, "arch/riscv/mod.rs", "Access::Read => PMP_READ,", "Access::Read => PMP_READ | PMP_WRITE,"),
+    "riscv-executable-data": (RV32, "arch/riscv/mod.rs", "Access::ReadWrite => PMP_READ | PMP_WRITE,", "Access::ReadWrite => PMP_READ | PMP_WRITE | PMP_EXECUTE,"),
+    "riscv-ecall-again": (RV64, "arch/riscv/mod.rs", "            words[PC] += 4; // resume after the ecall\n", ""),
+    "riscv-encode-load": (RV64, "arch/riscv/encode.rs", "((slot * XB) as u32) << 20", "((slot * 4) as u32) << 20"),
+    "riscv-mscratch-kept": (RV32, "arch/riscv/mod.rs", "    csrrw t6, mscratch, t6\n", "    csrr t6, mscratch\n"),
+    "arm64-privileged-tasks": (ARM64, "arch/arm64/mod.rs", "if privileged { SPSR_EL1T } else { SPSR_EL0T }", "SPSR_EL1T"),
+    "arm64-open-kernel": (ARM64, "arch/arm64/mmu.rs", "    map(image, KERNEL_ONLY);", "    map(image, KERNEL_ONLY | EL0);"),
+    "arm64-stale-tlb": (ARM64, "arch/arm64/mmu.rs", '        asm!("tlbi vaae1, {}", in(reg) address >> 12);\n', "        let _ = address;\n"),
+    "arm64-old-stack-kept": (ARM64, "arch/arm64/mmu.rs", "    remap(old, KERNEL_ONLY);\n", "    let _ = old;\n"),
+    "arm64-encode-sysreg": (ARM64, "arch/arm64/encode.rs", "Sys::Status => 4 << 12,  ", "Sys::Status => 4 << 12 | 1 << 5,  "),
+    "v8m-privileged-tasks": (V8M, "arch/armv8m/mod.rs", "if privileged { 0 } else { CONTROL_UNPRIVILEGED }", "0"),
+    "v8m-call-left-pending": (V8M, "arch/armv8m/mod.rs", "    SHCSR.write_volatile(SHCSR.read_volatile() & !SHCSR_SVCALL_PENDED);\n", ""),
+    "v8m-no-mpu": (V8M, "arch/armv8m/mod.rs", "    MPU_CTRL.write_volatile(MPU_CTRL_ENABLE_PRIVDEFENA);\n", ""),
+    "v8m-executable-data": (V8M, "arch/armv8m/mod.rs", "Access::ReadWrite => NEVER_EXECUTE,", "Access::ReadWrite => 0,"),
+    "arm64-executable-data": (ARM64, "arch/arm64/mmu.rs", "Access::ReadWrite => EL0 | NEVER_EXECUTE_EL0 | NEVER_EXECUTE_EL1,", "Access::ReadWrite => EL0 | NEVER_EXECUTE_EL1,"),
+    "v8m-current-not-updated": (V8M, "arch/armv8m/mod.rs", "    CURRENT = kernel_entry(why);\n    CURRENT\n", "    kernel_entry(why)\n"),
+    "v8m-breakpoint-fatal": (V8M, "arch/armv8m/boot.rs", "    .word fault_entry           @ NMI\n    .rept 5 ", "    .word fault_entry           @ NMI\n    .word fault_entry\n    .rept 4 "),
+}
+
+
+def run(name, base):
+    target, file, old, new = MUTANTS[name]
+    tree = base / name
+    shutil.copytree(ROOT, tree, ignore=lambda d, names: {".git", ".worktrees", "target"} & set(names) if Path(d) == ROOT else set())
+    path = tree / "crates/firmware/src" / file
+    text = path.read_text()
+    if text.count(old) != 1:
+        return False, f"BROKEN MUTANT: text occurs {text.count(old)} times in {file}"
+    path.write_text(text.replace(old, new))
+    env = dict(os.environ, CARGO_BUILD_JOBS="4", CARGO_TARGET_DIR=str(tree / "target"))
+    build = subprocess.run(["cargo", "build", "-q", "-p", "firmware", "--locked", "--target", target],
+                           cwd=tree, env=env, capture_output=True, text=True)
+    if build.returncode:
+        return False, "BROKEN MUTANT: does not build: " + build.stderr[:300]
+    test = subprocess.run(["scripts/qemu-test.py", "--timeout", "4", "--elf-dir", str(tree / "target" / target / "debug")],
+                          cwd=tree, env=env, capture_output=True, text=True)
+    failed = [l.split()[1] for l in test.stdout.splitlines() if l.startswith("[FAIL")]
+    shutil.rmtree(tree)
+    if test.returncode == 0:
+        return False, "SURVIVED: no test notices this bug"
+    if not failed:
+        return False, "BROKEN MUTANT: the tests did not run: " + (test.stdout + test.stderr)[-300:]
+    return True, "caught by " + ", ".join(failed)
+
+
+def main():
+    names = sys.argv[1:] or list(MUTANTS)
+    bad = 0
+    with tempfile.TemporaryDirectory(prefix="mutants-") as tmp, ThreadPoolExecutor(JOBS) as pool:
+        for name, (ok, message) in zip(names, pool.map(lambda n: run(n, Path(tmp)), names)):
+            print(f"[{'ok' if ok else 'FAIL'}] {name}: {message}", flush=True)
+            bad += not ok
+    print(f"firmware mutants: {len(names) - bad}/{len(names)} caught")
+    sys.exit(bad != 0)
+
+
+main()

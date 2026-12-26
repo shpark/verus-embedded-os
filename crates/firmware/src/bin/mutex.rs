@@ -9,7 +9,7 @@
 
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use firmware::sync::{Mutex, Semaphore};
-use firmware::{board, println, tasks};
+use firmware::{println, tasks};
 
 // SAFETY: distinct indices.
 static A: Mutex<u32> = unsafe { Mutex::new(0, 0) };
@@ -73,5 +73,5 @@ extern "C" fn mid() -> ! {
     println!("mutex: mid runs");
     assert!(HIGH_DONE.load(Relaxed), "priority inversion");
     println!("mutex: pass");
-    board::exit(0)
+    tasks::shutdown(0)
 }

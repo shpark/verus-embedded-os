@@ -27,7 +27,7 @@ target, implement both, add a linker script, and list the target in
 |---|---|---|
 | RV32IMAC | `virt` | works |
 | RV64IMAC | `virt` | works |
-| arm64 (EL1) | `virt` | works |
+| arm64 (EL1 and EL0) | `virt` | works |
 | Armv8-M Mainline (Secure) | `mps2-an505` | works |
 
 `kernel-core` must stay free of `target_arch` and of assumptions about the
@@ -37,33 +37,42 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
 
 - One core. The kernel runs with interrupts masked, so each kernel entry is one
   atomic transition: `(state, event) -> (state, next task)`.
-- On Armv8-M, SVCall, SysTick and device interrupts share one priority to keep this true. PendSV is not used.
+- On Armv8-M, SVCall, SysTick and device interrupts share one priority to keep this true. Faults come first, but only a task can cause one and go on. PendSV is not used.
+- Tasks run unprivileged; only the idle task does not. A variable of the kernel must be in `.bss.kernel`.
 - An interrupt handler runs inside such an entry and may cause several transitions.
 - `MAX_TASKS` static task slots, no heap. Task 0 is the idle task.
 - A larger priority value is more urgent. Level 0 belongs to the idle task alone.
 
-## Kernel (`kernel_core::kernel`)
+## Kernel (`kernel_core`)
 
 `spec.rs` says what the kernel does, `kernel.rs` implements it, and `theorems.rs`
-derives properties from the specification alone.
+derives properties from the specification alone. `dispatcher.rs` adds what a kernel
+entry needs around it, `context.rs` has the programs that save and restore tasks,
+and `memory.rs` decides what tasks may access.
 
-    Kernel::new()                    only the idle task
-    init_semaphore(index, units)     before start
-    add_task(priority)               before start
-    start() -> TaskId                first task to run
-    step(event) -> TaskId            task to resume
-    result(id) -> (Status, message)  valid when the task runs again
-    accepts(event) -> bool           whether a `Signal` or `Post` would be carried out
+    Kernel::new()                       only the idle task
+    init_semaphore(index, units)        before start
+    add_task(priority)                  before start
+
+    Dispatcher::new(kernel)             also returns the first task to run
+    interrupt(event)                    `Tick`, `Signal` or `Post`
+    call(event)                         any other, from the running task
+    resume() -> (TaskId, result)        ends the entry: task to run, and what its call returns
+    accepts(event) -> bool              whether a `Signal` or `Post` would be carried out
+
+    Layout::check()                     at boot
+    regions(task)                       what the task may access
 
 `Event` is `Tick`, `Yield`, `Sleep`, `SemTake`, `SemGive`, `Lock`, `Unlock`,
-`Send`, `Receive`, or from interrupt handlers `Signal` and `Post`. Those that can
+`Send`, `Receive`, `Stop`, or from interrupt handlers `Signal` and `Post`. Those that can
 block carry a `Limit`: `None`, or a number of ticks. See [DESIGN.md](DESIGN.md) for what each does and what is proven.
 
 ## Workflow
 
 - One branch and git worktree per agent; `main` only receives reviewed work.
 - `scripts/check.sh` must pass before merging. After changing `kernel-core`, run
-  `scripts/mutants.py` too, and add a mutant for each new property.
+  `scripts/mutants.py` too, and add a mutant for each new property. After changing
+  `firmware`, run `scripts/firmware-mutants.py`.
 - A change to `spec.rs` or to the statement of a theorem says why in its commit message.
 - Compare changes in `arch` and `board` with the manuals: passing in QEMU is not enough.
 - An agent that did not write the change reviews it, looking for weak specs and new trusted code.

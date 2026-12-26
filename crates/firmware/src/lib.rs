@@ -1,4 +1,4 @@
-//! Trusted hardware layer and task API. Everything here is unverified: see docs/TRUSTED.md.
+//! Trusted hardware layer and task API. This crate is not verified: see docs/TRUSTED.md.
 //!
 //! An application is a binary that lists its tasks with [`app!`].
 #![no_std]
@@ -19,20 +19,32 @@ pub struct App {
     pub semaphores: &'static [(usize, u32)],
     /// (interrupt line, handler), at most one per line
     pub interrupts: &'static [(usize, tasks::Handler)],
+    /// Prepares devices. Runs once, privileged, before the first task.
+    pub setup: Option<fn()>,
 }
 
 /// Define the application: its tasks, the initial units of its semaphores, and
-/// its interrupt handlers.
+/// its interrupt handlers with a function to set up their devices.
 #[macro_export]
 macro_rules! app {
     (tasks: [$($task:expr),* $(,)?] $(, semaphores: [$($sem:expr),* $(,)?])?
-     $(, interrupts: [$($irq:expr),* $(,)?])? $(,)?) => {
+     $(, interrupts: [$($irq:expr),* $(,)?])?
+     $(, setup: $setup:expr)? $(,)?) => {
         #[no_mangle]
         static APP: $crate::App = $crate::App {
             tasks: &[$($task),*],
             semaphores: &[$($($sem),*)?],
             interrupts: &[$($($irq),*)?],
+            setup: $crate::first!($(Some($setup),)? None),
         };
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! first {
+    ($first:expr $(, $rest:expr)*) => {
+        $first
     };
 }
 
@@ -52,7 +64,12 @@ extern "C" fn kmain() -> ! {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
+    if !console::in_kernel() {
+        // A bug in a task is like a fault: it ends that task only.
+        println!("PANIC: {info}");
+        tasks::stop()
+    }
     arch::mask_interrupts();
-    println!("PANIC: {info}");
+    println!("PANIC in the kernel: {info}");
     board::exit(1)
 }

@@ -3,7 +3,10 @@
 //! No `unsafe`, no hardware access, no allocation. Hardware lives in `firmware`.
 #![no_std]
 
+pub mod context;
+pub mod dispatcher;
 pub mod kernel;
+pub mod memory;
 pub mod ring;
 pub mod sched;
 pub mod spec;

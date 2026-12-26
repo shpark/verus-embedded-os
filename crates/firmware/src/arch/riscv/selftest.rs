@@ -61,3 +61,42 @@ reg_bad:
     seed_a = const SEEDS[0],
     seed_b = const SEEDS[1],
 );
+
+global_asm!(
+    r#"
+    .section .rodata.selftest, "a", @progbits
+    .option push
+    .option norvc
+    .balign 4
+    .macro WORD op32, op64, r, i
+    .if {xb} == 8
+    \op64 \r, \i*8(t6)
+    .else
+    \op32 \r, \i*4(t6)
+    .endif
+    .endm
+    .globl expected_save
+expected_save:
+    .irp r, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+    WORD sw, sd, x\r, \r
+    .endr
+    csrr ra, mscratch
+    WORD sw, sd, ra, 31
+    csrr ra, mepc
+    WORD sw, sd, ra, 32
+    csrr ra, mstatus
+    WORD sw, sd, ra, 33
+    .globl expected_restore
+expected_restore:
+    WORD lw, ld, ra, 32
+    csrw mepc, ra
+    WORD lw, ld, ra, 33
+    csrw mstatus, ra
+    csrw mscratch, t6
+    .irp r, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    WORD lw, ld, x\r, \r
+    .endr
+    .option pop
+"#,
+    xb = const super::XB,
+);

@@ -16,17 +16,15 @@ from plainfig import figure, main, waveform
 
 @figure("layers", "Layers of the kernel",
         "From top to bottom: application tasks; the task API and system calls; the verified kernel core with scheduler, semaphores, mutexes and queues; "
-        "the architecture layer for RISC-V, arm64 and Armv8-M; the board layer. System calls go from the API through the architecture layer into tasks.rs, which calls the core.",
+        "the architecture layer for RISC-V, arm64 and Armv8-M; the board layer. System calls go from the API through the architecture layer into tasks.rs, which calls the core. The core supplies the context programs to the architecture layer.",
         "Only the grey part is verified. It has no unsafe code and never touches hardware.")
 def _(f):
     w, h, gap = 440, 46, 30
-    rows = [("Tasks", "src/bin: m1, ipc, mutex, timeout, interrupt, stress", "wave"),
-            ("Task API and glue", "sync.rs, tasks.rs: stacks, contexts, system calls", "wave"),
-            ("Kernel core", "kernel.rs, sched.rs, ring.rs", "bar"),
+    # The core is beside the path from tasks to hardware, not on it.
+    path = [("Tasks", "src/bin: ipc, mutex, timeout, interrupt, isolation, ...", "wave"),
+            ("Task API and glue", "sync.rs, tasks.rs: stacks, faults, system calls", "wave"),
             ("Architecture", "arch/: riscv, arm64, armv8m", "wave"),
             ("Board", "board/: console, timer, interrupts, exit", "wave")]
-    # The core is beside the path from tasks to hardware, not on it.
-    path = [rows[0], rows[1], rows[3], rows[4]]
     for i, (name, detail, cls) in enumerate(path):
         y = i * (h + gap)
         f.rect(0, y, w, h, cls)
@@ -35,17 +33,21 @@ def _(f):
         if i:
             f.line((w / 2, y - gap), (w / 2, y), arrow="both")
     y = h + gap
-    f.rect(w + 90, y - 12, 190, 70, "bar")
-    f.text(w + 185, y + 8, "Kernel core", "middle", "name")
-    f.text(w + 185, y + 27, "spec.rs, theorems.rs,")
-    f.text(w + 185, y + 45, "kernel.rs, sched.rs, ring.rs")
+    f.rect(w + 90, y - 12, 210, 146, "bar")
+    f.text(w + 195, y + 8, "Kernel core", "middle", "name")
+    f.text(w + 195, y + 27, "dispatcher.rs, kernel.rs,")
+    f.text(w + 195, y + 45, "sched.rs, ring.rs, memory.rs")
+    f.text(w + 195, y + 63, "spec.rs, theorems.rs")
+    f.text(w + 195, y + h + gap + h / 2 + 5, "context.rs")
+    f.line((w + 90, y + h + gap + h / 2), (w, y + h + gap + h / 2), arrow="end")
+    f.text(w + 45, y + h + gap + h / 2 - 9, "programs")
     f.line((w, y + h / 2), (w + 90, y + h / 2), arrow="both")
-    f.text(w + 45, y + h / 2 - 9, "step")
+    f.text(w + 45, y + h / 2 - 9, "events")
 
 
 @figure("task-states", "States of a task",
-        "Three states: ready, sleeping and blocked. The scheduler runs the best ready task. sleep(n) moves the running task to sleeping, the n-th tick moves it back. "
-        "A call on an unavailable object moves it to blocked, and a hand-over by another task or an interrupt handler, or the end of its time limit, moves it back.",
+        "Four states: ready, sleeping, blocked and stopped. The scheduler runs the best ready task. sleep(n) moves the running task to sleeping, the n-th tick moves it back. "
+        "A call on an unavailable object moves it to blocked, and a hand-over by another task or an interrupt handler, or the end of its time limit, moves it back. A task that ends or faults is stopped for good.",
         "The running task is one of the ready ones. Only ticks end a sleep. Another task, an interrupt handler or a tick ends a block.")
 def _(f):
     r = 44
@@ -56,6 +58,9 @@ def _(f):
     f.bend(f.rim(60, 70, 30, r), (140, 120), (220, 120), f.rim(300, 70, 150, r))
     f.bend(f.rim(300, 70, -30, r), (380, 20), (460, 20), f.rim(540, 70, -150, r))
     f.bend(f.rim(540, 70, 150, r), (460, 120), (380, 120), f.rim(300, 70, 30, r))
+    f.state(300, 220, "STOPPED", r=r)
+    f.line(f.rim(300, 70, 90, r), f.rim(300, 220, -90, r), arrow="end")
+    f.text(288, 150, "end or fault", "end")
     f.text(180, 18, "sleep(n)")
     f.text(180, 132, "n-th tick")
     f.text(420, 18, "object unavailable")
@@ -95,22 +100,43 @@ def _(w):
 
 
 @figure("frames", "Saved context of a task",
-        "Three stacks, higher addresses at the top. RISC-V: 32 words written by the trap handler: general registers, then mepc and mstatus. "
-        "arm64: 34 words written by the handler: x0 to x30, elr, spsr. Armv8-M: 18 words: 8 stacked by hardware, and 10 saved by the handler.",
-        "Each port keeps the whole context on the task's own stack, so a context is one pointer. "
-        "Grey: written by the hardware on exception entry. Higher addresses at the top. Not to scale.")
+        "RISC-V: a save area of 34 words in kernel memory: x0 to x31, mepc, mstatus. arm64: 34 words: x0 to x30, sp, elr, spsr. "
+        "Armv8-M: 12 words in kernel memory: r4 to r11, psp, exc_return, psplim, control; and 8 words on the task's own stack, written by the hardware: r0 to r3, r12, lr, pc, xpsr.",
+        "Each task has a save area in kernel memory. Grey: written by the hardware, with the rights of the task, "
+        "on the task's own stack. Lower addresses at the top. Not to scale.")
 def _(f):
-    h, w = 40, 170
-    cols = [("RISC-V", "32 words", [("padding", 0), ("mepc, mstatus", 0), ("s0 to s11", 0), ("t0 to t6, a0 to a7", 0), ("ra, tp", 0)]),
-            ("arm64", "34 words", [("padding", 0), ("elr, spsr", 0), ("x19 to x30", 0), ("x8 to x18", 0), ("x0 to x7", 0)]),
-            ("Armv8-M", "18 words", [("pc, xpsr", 1), ("r12, lr", 1), ("r0 to r3", 1), ("exc_return", 0), ("psplim, r4 to r11", 0)])]
+    h, w = 40, 150
+    cols = [("RISC-V", "34 words", ["x0 (not used)", "x1 to x31", "mepc", "mstatus"]),
+            ("arm64", "34 words", ["x0 to x30", "sp", "elr", "spsr"]),
+            ("Armv8-M", "12 words", ["r4 to r11", "psp", "exc_return", "psplim, control"])]
     for i, (name, size, parts) in enumerate(cols):
-        x = i * (w + 50)
+        x = i * (w + 30)
         f.text(x + w / 2, -28, name, "middle", "name")
         f.text(x + w / 2, -10, size)
-        for k, (label, hw) in enumerate(parts):
-            f.rect(x, k * h, w, h, "bar" if hw else "wave")
+        for k, label in enumerate(parts):
+            f.rect(x, k * h, w, h, "wave")
             f.text(x + w / 2, k * h + 25, label)
+    x, y = 3 * (w + 30) + 20, h
+    f.text(x + w / 2, y - 28, "Task's stack", "middle", "name")
+    f.text(x + w / 2, y - 10, "8 words")
+    for k, label in enumerate(["r0 to r3, r12", "lr, pc, xpsr"]):
+        f.rect(x, y + k * h, w, h, "bar")
+        f.text(x + w / 2, y + k * h + 25, label)
+    f.line((2 * (w + 30) + w, y + h / 2), (x, y + h / 2), arrow="end")
+
+
+@figure("memory", "What a task can access",
+        "Memory regions and the rights of task 2. Code: read and execute. Constants: read. Stacks of other tasks: none. Stack of task 2: read and write. "
+        "Kernel variables, save areas and kernel stack: none. Variables of the application: read and write. Devices: none.",
+        "Grey: accessible to task 2 while it runs. The kernel changes the stack region whenever it switches tasks. Not to scale.")
+def _(f):
+    h, w = 36, 300
+    rows = [("Code", "read, execute"), ("Constants", "read"), ("Stacks of tasks 0 and 1", ""), ("Stack of task 2", "read, write"),
+            ("Stacks of tasks 3 to 7", ""), ("Kernel: variables, save areas, stack", ""), ("Variables of the application", "read, write"), ("Devices", "")]
+    for k, (name, rights) in enumerate(rows):
+        f.rect(0, k * h, w, h, "bar" if rights else "wave")
+        f.text(14, k * h + 23, name, "start")
+        f.text(w + 16, k * h + 23, rights or "no access", "start")
 
 
 @figure("refinement", "What the proof says",

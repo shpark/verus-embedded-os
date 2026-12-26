@@ -1,20 +1,18 @@
-//! Glue between the architecture layer and the verified kernel: task stacks,
-//! saved contexts, and system calls.
-use crate::arch::{self, Frame};
-use crate::board::irq;
+//! Glue between the architecture layer and the verified kernel: memory of the
+//! tasks, kernel entries, and system calls.
+use crate::arch::{self, Context};
+use crate::board::{self, irq};
 use crate::sync::{Error, Queue, Semaphore};
 use crate::App;
 use core::cell::UnsafeCell;
-use core::ptr::null_mut;
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::mem::MaybeUninit;
+use kernel_core::dispatcher::Dispatcher;
 use kernel_core::kernel::{Event, Kernel, Status};
+use kernel_core::memory::{Layout, Range};
 use kernel_core::sched::IDLE;
-use kernel_core::types::{Priority, TaskId, MAX_TASKS};
+use kernel_core::types::{Priority, MAX_TASKS};
 
 const STACK_SIZE: usize = 4096;
-/// Fills the lowest words of each stack. If it changes, the stack overflowed.
-const CANARY: usize = 0x5afe_57ac;
-const CANARY_WORDS: usize = 4;
 
 const SYS_YIELD: usize = 0;
 const SYS_SLEEP: usize = 1;
@@ -24,44 +22,56 @@ pub(crate) const SYS_LOCK: usize = 4;
 pub(crate) const SYS_UNLOCK: usize = 5;
 pub(crate) const SYS_SEND: usize = 6;
 pub(crate) const SYS_RECEIVE: usize = 7;
+const SYS_STOP: usize = 8;
+// These do not reach the verified kernel.
+const SYS_TICKS: usize = 9;
+const SYS_PUTC: usize = 10;
+const SYS_SHUTDOWN: usize = 11;
 
 pub type Entry = extern "C" fn() -> !;
 
-/// Runs inside the kernel, with interrupts masked and on the kernel's stack. It
-/// must be short, must make its device withdraw the interrupt, and must use
-/// kernel objects only through [`Interrupt`]: a system call from here is a fault.
+/// Runs inside the kernel, privileged, with interrupts masked and on the
+/// kernel's stack. It must be short, must make its device withdraw the
+/// interrupt, and must use kernel objects only through [`Interrupt`]: a system
+/// call from here is a fault.
 pub type Handler = fn(&mut Interrupt);
 
 /// As a limit: wait for as long as it takes.
 pub const FOREVER: u32 = u32::MAX;
 
-#[repr(C, align(16))]
+#[repr(C, align(4096))]
 struct Stack([u8; STACK_SIZE]);
 
-struct Table {
-    frames: [*mut Frame; MAX_TASKS],
-    /// The task is inside a system call whose result it has not received yet.
-    awaits_result: [bool; MAX_TASKS],
-    current: usize,
+struct System {
+    dispatcher: Dispatcher,
+    layout: Layout,
     interrupts: &'static [(usize, Handler)],
-    kernel: Option<Kernel>,
+    /// Ticks since boot. Wraps around.
+    ticks: u32,
 }
 
 /// Data touched only by boot code and trap handlers, which never overlap.
-struct KernelCell<T>(UnsafeCell<T>);
+struct KernelCell<T>(UnsafeCell<MaybeUninit<T>>);
 // SAFETY: single core, and every access runs with interrupts masked.
 unsafe impl<T> Sync for KernelCell<T> {}
 
-static STACKS: KernelCell<[Stack; MAX_TASKS]> =
-    KernelCell(UnsafeCell::new([const { Stack([0; STACK_SIZE]) }; MAX_TASKS]));
-static TABLE: KernelCell<Table> = KernelCell(UnsafeCell::new(Table {
-    frames: [null_mut(); MAX_TASKS],
-    awaits_result: [false; MAX_TASKS],
-    current: IDLE,
-    interrupts: &[],
-    kernel: None,
-}));
-static TICKS: AtomicU32 = AtomicU32::new(0);
+impl<T> KernelCell<T> {
+    const fn new() -> Self {
+        KernelCell(UnsafeCell::new(MaybeUninit::uninit()))
+    }
+    fn get(&self) -> *mut T {
+        self.0.get().cast()
+    }
+}
+
+// The linker script puts sections named `.bss.kernel` and `.bss.stacks` where
+// tasks have no access. Every variable of the kernel must be in one of them.
+#[link_section = ".bss.stacks"]
+static STACKS: KernelCell<[Stack; MAX_TASKS]> = KernelCell::new();
+#[link_section = ".bss.kernel"]
+static CONTEXTS: KernelCell<[Context; MAX_TASKS]> = KernelCell::new();
+#[link_section = ".bss.kernel"]
+static SYSTEM: KernelCell<System> = KernelCell::new();
 
 extern "C" fn idle() -> ! {
     loop {
@@ -69,36 +79,32 @@ extern "C" fn idle() -> ! {
     }
 }
 
-fn stack_bottom(index: usize) -> *mut usize {
-    STACKS.0.get().cast::<Stack>().wrapping_add(index).cast()
+fn context(index: usize) -> *mut Context {
+    CONTEXTS.get().cast::<Context>().wrapping_add(index)
 }
 
-unsafe fn new_frame(index: usize, entry: Entry) -> *mut Frame {
-    for i in 0..CANARY_WORDS {
-        stack_bottom(index).add(i).write(CANARY);
+fn layout() -> Layout {
+    extern "C" {
+        static __text_start: u8;
+        static __text_end: u8;
+        static __rodata_start: u8;
+        static __rodata_end: u8;
+        static __app_start: u8;
+        static __app_end: u8;
+        static __kernel_start: u8;
+        static __kernel_end: u8;
     }
-    let bottom = stack_bottom(index).cast::<u8>();
-    arch::init_frame(bottom, bottom.add(STACK_SIZE), entry)
-}
-
-/// Stop if the task has used its whole stack. An overflow has then already
-/// written below the stack, so continuing would not be safe.
-unsafe fn check_stack(index: usize, frame: *mut Frame) {
-    let bottom = stack_bottom(index);
-    let intact = (0..CANARY_WORDS).all(|i| bottom.add(i).read_volatile() == CANARY);
-    if !intact || (frame as usize) < bottom as usize {
-        stack_overflow();
-    }
-    if frame.add(1) as usize > bottom as usize + STACK_SIZE {
-        panic!("stack pointer of task {index} is above its stack");
-    }
-}
-
-/// Report that the running task overflowed its stack. Call only from a trap handler.
-pub fn stack_overflow() -> ! {
-    // SAFETY: only reads the index; trap handlers do not overlap.
-    let index = unsafe { (*TABLE.0.get()).current };
-    panic!("stack overflow in task {index}");
+    let range = |start: *const u8, end: *const u8| Range { start: start as usize, end: end as usize };
+    let stacks = STACKS.get() as usize;
+    Layout {
+            text: range(&raw const __text_start, &raw const __text_end),
+            rodata: range(&raw const __rodata_start, &raw const __rodata_end),
+            data: range(&raw const __app_start, &raw const __app_end),
+            kernel: range(&raw const __kernel_start, &raw const __kernel_end),
+            stacks: Range { start: stacks, end: stacks + MAX_TASKS * STACK_SIZE },
+            stack_size: STACK_SIZE,
+            unit: arch::PROTECTION_UNIT,
+        }
 }
 
 /// Create the tasks and run the scheduler's first choice.
@@ -106,26 +112,37 @@ pub fn stack_overflow() -> ! {
 /// # Safety
 /// Call once from boot code, with interrupts off.
 pub(crate) unsafe fn run(app: &App) -> ! {
-    let table = &mut *TABLE.0.get();
+    let layout = layout();
+    assert!(layout.check(), "bad memory layout");
     let mut kernel = Kernel::new();
     for &(index, units) in app.semaphores {
         assert!(kernel.init_semaphore(index, units), "no semaphore {index}");
     }
-    table.frames[IDLE] = new_frame(IDLE, idle);
+    // The idle task is part of the kernel, and needs a privileged instruction.
+    arch::init_context(context(IDLE), layout.stack(IDLE), idle, true);
     for &(level, entry) in app.tasks {
         let priority = Priority::new(level).expect("priority out of range");
         let id = kernel.add_task(priority).expect("too many tasks");
-        table.frames[id.index] = new_frame(id.index, entry);
+        arch::init_context(context(id.index), layout.stack(id.index), entry, false);
+    }
+    if let Some(setup) = app.setup {
+        setup();
     }
     for &(line, _) in app.interrupts {
         irq::enable(line);
     }
-    table.interrupts = app.interrupts;
-    table.current = kernel.start().index;
-    table.kernel = Some(kernel);
-    // `table` must not be used past this point: trap handlers take over.
-    let first = table.frames[table.current];
-    arch::start(first)
+    let (dispatcher, first) = Dispatcher::new(kernel);
+    SYSTEM.get().write(System { dispatcher, layout, interrupts: app.interrupts, ticks: 0 });
+    arch::start(context(first.index), &layout.regions(first.index))
+}
+
+/// Why a task cannot go on.
+pub struct Fault {
+    pub what: &'static str,
+    /// Where the task was, or 0 if not known.
+    pub pc: usize,
+    /// The address that it used, if known.
+    pub address: Option<usize>,
 }
 
 pub enum Entered {
@@ -133,86 +150,127 @@ pub enum Entered {
     /// A device interrupt, by line. The caller completes it afterwards.
     Interrupt(usize),
     Syscall { number: usize, args: [usize; 3] },
+    Fault(Fault),
 }
 
 /// What an interrupt handler may do with kernel objects. It never waits. A
-/// task that it wakes runs once all handlers are done, if it is urgent enough.
+/// task that it wakes runs once the handler is done, if it is urgent enough.
 pub struct Interrupt<'a> {
-    kernel: &'a mut Kernel,
-    next: TaskId,
+    dispatcher: &'a mut Dispatcher,
+    ticks: u32,
 }
 
 impl Interrupt<'_> {
-    fn step(&mut self, event: Event) -> Result<(), Error> {
-        if !self.kernel.accepts(event) {
+    fn cause(&mut self, event: Event) -> Result<(), Error> {
+        if !self.dispatcher.accepts(event) {
             return Err(Error::Refused);
         }
-        self.next = self.kernel.step(event);
+        self.dispatcher.interrupt(event);
         Ok(())
     }
 
     pub fn give(&mut self, semaphore: &Semaphore) -> Result<(), Error> {
-        self.step(Event::Signal(semaphore.0))
+        self.cause(Event::Signal(semaphore.0))
     }
 
     /// Append a message. Refused if the queue is full; the message is then lost.
     pub fn send(&mut self, queue: &Queue, message: usize) -> Result<(), Error> {
-        self.step(Event::Post(queue.0, message))
+        self.cause(Event::Post(queue.0, message))
+    }
+
+    /// See [`ticks`].
+    pub fn ticks(&self) -> u32 {
+        self.ticks
     }
 }
 
-/// Handle one kernel entry: save the interrupted task's context and return
-/// the context to resume.
+/// The context of the task that the current kernel entry interrupted.
+///
+/// # Safety
+/// Call only from the trap handler, before `kernel_entry`.
+pub unsafe fn interrupted() -> *mut Context {
+    context((*SYSTEM.get()).dispatcher.current().index)
+}
+
+/// Handle one kernel entry and return the context to resume. The context of the
+/// running task has been saved.
 ///
 /// # Safety
 /// Call only from the trap handler, with interrupts masked.
-pub unsafe fn kernel_entry(frame: *mut Frame, why: Entered) -> *mut Frame {
-    let table = &mut *TABLE.0.get();
-    check_stack(table.current, frame);
-    table.frames[table.current] = frame;
-    let kernel = table.kernel.as_mut().expect("kernel not started");
-    let id = match why {
+pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
+    let system = &mut *SYSTEM.get();
+    let dispatcher = &mut system.dispatcher;
+    let current = dispatcher.current().index;
+    match why {
         Entered::Tick => {
-            TICKS.store(TICKS.load(Relaxed).wrapping_add(1), Relaxed);
-            kernel.step(Event::Tick)
+            system.ticks = system.ticks.wrapping_add(1);
+            dispatcher.interrupt(Event::Tick);
         }
         Entered::Interrupt(line) => {
-            // Of the running task, and unchanged if the handler wakes nobody.
-            let mut interrupt = Interrupt { kernel, next: TaskId { index: table.current } };
             // Without a handler, the device would interrupt again at once, forever.
-            let handler = table.interrupts.iter().find(|(l, _)| *l == line);
-            handler.unwrap_or_else(|| panic!("no handler for interrupt {line}")).1(&mut interrupt);
-            interrupt.next
+            let handler = system.interrupts.iter().find(|(l, _)| *l == line);
+            let handler = handler.unwrap_or_else(|| panic!("no handler for interrupt {line}")).1;
+            handler(&mut Interrupt { dispatcher, ticks: system.ticks });
         }
         Entered::Syscall { number, args: [a, b, limit] } => {
-            table.awaits_result[table.current] = number > SYS_SLEEP;
             let limit = if limit == FOREVER as usize { None } else { Some(limit as u32) };
-            kernel.step(match number {
+            dispatcher.call(match number {
                 SYS_YIELD => Event::Yield,
-                SYS_SLEEP => Event::Sleep(a.min(u32::MAX as usize) as u32),
+                SYS_SLEEP => Event::Sleep(a as u32),
                 SYS_SEM_TAKE => Event::SemTake(a, limit),
                 SYS_SEM_GIVE => Event::SemGive(a),
                 SYS_LOCK => Event::Lock(a, limit),
                 SYS_UNLOCK => Event::Unlock(a),
                 SYS_SEND => Event::Send(a, b, limit),
                 SYS_RECEIVE => Event::Receive(a, limit),
-                _ => panic!("unknown system call {number}"),
-            })
+                SYS_STOP => Event::Stop,
+                SYS_TICKS => {
+                    arch::set_result(context(current), [0, system.ticks as usize]);
+                    return context(current);
+                }
+                SYS_PUTC => {
+                    arch::set_result(context(current), [0, board::putc(a as u8) as usize]);
+                    return context(current);
+                }
+                SYS_SHUTDOWN => board::exit(a as u16),
+                _ => {
+                    let what = "unknown system call";
+                    report(current, system.layout, Fault { what, pc: arch::pc(context(current)), address: None });
+                    Event::Stop
+                }
+            });
         }
-    };
-    let next = table.frames[id.index];
-    // A task that blocked gets its result only when it runs again: only then is it final.
-    if core::mem::take(&mut table.awaits_result[id.index]) {
-        let (status, message) = kernel.result(id);
+        Entered::Fault(fault) => {
+            report(current, system.layout, fault);
+            dispatcher.call(Event::Stop);
+        }
+    }
+    let (next, result) = dispatcher.resume();
+    if let Some((status, message)) = result {
         let code = match status {
             Status::Done => 0,
             Status::Refused => 1,
             Status::TimedOut => 2,
         };
-        arch::set_result(next, [code, message]);
+        arch::set_result(context(next.index), [code, message]);
     }
-    table.current = id.index;
-    next
+    if next.index != current {
+        arch::grant_stack(system.layout.stack(next.index));
+    }
+    context(next.index)
+}
+
+/// Report the fault of a task, which is then stopped.
+fn report(task: usize, layout: Layout, fault: Fault) {
+    let Fault { what, pc, address } = fault;
+    let bottom = layout.stack(task).start;
+    let overflow = address.is_some_and(|a| (bottom - STACK_SIZE..bottom).contains(&a));
+    let what = if overflow { "stack overflow at" } else { what };
+    assert!(task != IDLE, "fault in the idle task: {what}, pc={pc:#x}, address={address:x?}");
+    match address {
+        Some(address) => crate::println!("FAULT: task {task} stopped: {what} {address:#x}, pc={pc:#x}"),
+        None => crate::println!("FAULT: task {task} stopped: {what}, pc={pc:#x}"),
+    }
 }
 
 /// Make a system call on a kernel object.
@@ -226,7 +284,7 @@ pub(crate) fn call(number: usize, a: usize, b: usize, limit: u32) -> Result<usiz
 
 /// Ticks since boot. Wraps around.
 pub fn ticks() -> u32 {
-    TICKS.load(Relaxed)
+    arch::syscall(SYS_TICKS, [0, 0, 0])[1] as u32
 }
 
 /// Give up the CPU to a ready task of the same priority, if there is one.
@@ -238,4 +296,21 @@ pub fn yield_now() {
 /// any moment, so the delay lies between `ticks - 1` and `ticks` periods.
 pub fn sleep(ticks: u32) {
     arch::syscall(SYS_SLEEP, [ticks as usize, 0, 0]);
+}
+
+/// End this task. Mutexes that it holds stay locked.
+pub fn stop() -> ! {
+    arch::syscall(SYS_STOP, [0, 0, 0]);
+    unreachable!()
+}
+
+/// Stop the whole system.
+pub fn shutdown(code: u16) -> ! {
+    arch::syscall(SYS_SHUTDOWN, [code as usize, 0, 0]);
+    unreachable!()
+}
+
+/// Print one byte, or return false if the console has no room.
+pub(crate) fn putc(byte: u8) -> bool {
+    arch::syscall(SYS_PUTC, [byte as usize, 0, 0])[1] != 0
 }

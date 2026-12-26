@@ -9,16 +9,19 @@ global_asm!(
 vectors:
     .word __stack_top
     .word _start
-    .rept 9                     @ NMI, faults and reserved entries
+    .word fault_entry           @ NMI
+    .rept 5                     @ HardFault, MemManage, BusFault, UsageFault, SecureFault
+    .word trap_entry
+    .endr
+    .rept 3                     @ reserved
     .word fault_entry
     .endr
-    .word svc_entry
+    .word trap_entry            @ SVCall
     .rept 3                     @ DebugMonitor, reserved, PendSV
     .word fault_entry
     .endr
-    .word systick_entry
-    .rept 128
-    .word irq_entry
+    .rept 129                   @ SysTick and device interrupts
+    .word trap_entry
     .endr
 
     .section .text.init, "ax", %progbits
@@ -51,8 +54,7 @@ _start:
     .thumb_func
 fault_entry:
     cpsid i
-    mov r0, lr
-    bl fault
+    bl kernel_fault
     .ltorg
 "#
 );

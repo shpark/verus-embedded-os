@@ -7,7 +7,7 @@
 
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use firmware::sync::{Error, Mutex, Queue, Semaphore};
-use firmware::{board, println, tasks};
+use firmware::{println, tasks};
 
 const WORKERS: usize = 5;
 const ROUNDS: usize = 400;
@@ -123,7 +123,7 @@ extern "C" fn supervisor() -> ! {
     assert_eq!(*OUTER.lock().unwrap(), WORKERS * ROUNDS);
     assert_eq!(SENT.load(Relaxed), RECEIVED.load(Relaxed), "messages lost");
     println!("stress: pass ({} rounds, {} timeouts, {} ticks)", WORKERS * ROUNDS, GAVE_UP.load(Relaxed), tasks::ticks());
-    board::exit(0)
+    tasks::shutdown(0)
 }
 
 /// Keeps a ready task at the lowest priority, so that preemption never stops.

@@ -1,6 +1,6 @@
-<svg width="745" height="291" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -8 745 291" role="img" aria-labelledby="layers-t layers-d" xmlns="http://www.w3.org/2000/svg">
+<svg width="757" height="291" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -8 757 291" role="img" aria-labelledby="layers-t layers-d" xmlns="http://www.w3.org/2000/svg">
 <title id="layers-t">Layers of the kernel</title>
-<desc id="layers-d">From top to bottom: application tasks; the task API and system calls; the verified kernel core with scheduler, semaphores, mutexes and queues; the architecture layer for RISC-V, arm64 and Armv8-M; the board layer. System calls go from the API through the architecture layer into tasks.rs, which calls the core.</desc>
+<desc id="layers-d">From top to bottom: application tasks; the task API and system calls; the verified kernel core with scheduler, semaphores, mutexes and queues; the architecture layer for RISC-V, arm64 and Armv8-M; the board layer. System calls go from the API through the architecture layer into tasks.rs, which calls the core. The core supplies the context programs to the architecture layer.</desc>
 <style>
 .dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
 .dia .name { font-weight: 600; }                       /* names of blocks and states */
@@ -24,13 +24,13 @@
 .dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
 .dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
 </style>
-<rect x="-8" y="-8" width="745" height="291" fill="#fff"/>
+<rect x="-8" y="-8" width="757" height="291" fill="#fff"/>
 <rect class="wave" x="0" y="0" width="440" height="46"/>
 <text class="name" x="14" y="19" text-anchor="start">Tasks</text>
-<text x="14" y="37" text-anchor="start">src/bin: m1, ipc, mutex, timeout, interrupt, stress</text>
+<text x="14" y="37" text-anchor="start">src/bin: ipc, mutex, timeout, interrupt, isolation, ...</text>
 <rect class="wave" x="0" y="76" width="440" height="46"/>
 <text class="name" x="14" y="95" text-anchor="start">Task API and glue</text>
-<text x="14" y="113" text-anchor="start">sync.rs, tasks.rs: stacks, contexts, system calls</text>
+<text x="14" y="113" text-anchor="start">sync.rs, tasks.rs: stacks, faults, system calls</text>
 <path class="wave" fill="none" d="M 220 52 L 220 70"/>
 <path class="dot" d="M220 76 L216.2 67 L223.8 67 Z"/>
 <path class="dot" d="M220 46 L223.8 55 L216.2 55 Z"/>
@@ -46,12 +46,17 @@
 <path class="wave" fill="none" d="M 220 204 L 220 222"/>
 <path class="dot" d="M220 228 L216.2 219 L223.8 219 Z"/>
 <path class="dot" d="M220 198 L223.8 207 L216.2 207 Z"/>
-<rect class="bar" x="530" y="64" width="190" height="70"/>
-<text class="name" x="625" y="84" text-anchor="middle">Kernel core</text>
-<text x="625" y="103" text-anchor="middle">spec.rs, theorems.rs,</text>
-<text x="625" y="121" text-anchor="middle">kernel.rs, sched.rs, ring.rs</text>
+<rect class="bar" x="530" y="64" width="210" height="146"/>
+<text class="name" x="635" y="84" text-anchor="middle">Kernel core</text>
+<text x="635" y="103" text-anchor="middle">dispatcher.rs, kernel.rs,</text>
+<text x="635" y="121" text-anchor="middle">sched.rs, ring.rs, memory.rs</text>
+<text x="635" y="139" text-anchor="middle">spec.rs, theorems.rs</text>
+<text x="635" y="180" text-anchor="middle">context.rs</text>
+<path class="wave" fill="none" d="M 530 175 L 446 175"/>
+<path class="dot" d="M440 175 L449 171.2 L449 178.8 Z"/>
+<text x="485" y="166" text-anchor="middle">programs</text>
 <path class="wave" fill="none" d="M 446 99 L 524 99"/>
 <path class="dot" d="M530 99 L521 102.8 L521 95.2 Z"/>
 <path class="dot" d="M440 99 L449 95.2 L449 102.8 Z"/>
-<text x="485" y="90" text-anchor="middle">step</text>
+<text x="485" y="90" text-anchor="middle">events</text>
 </svg>

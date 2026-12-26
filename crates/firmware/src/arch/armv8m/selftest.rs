@@ -55,3 +55,32 @@ reg_bad:
     seed_a = const SEEDS[0],
     seed_b = const SEEDS[1],
 );
+
+global_asm!(
+    r#"
+    .syntax unified
+    .section .rodata.selftest, "a", %progbits
+    .balign 4
+    .thumb
+    .globl expected_save
+expected_save:
+    .irp r, 4,5,6,7,8,9,10,11
+    str.w r\r, [r0, #4*(\r-4)]
+    .endr
+    mrs r1, psp
+    str.w r1, [r0, #32]
+    str.w lr, [r0, #36]
+    .globl expected_restore
+expected_restore:
+    .irp r, 4,5,6,7,8,9,10,11
+    ldr.w r\r, [r0, #4*(\r-4)]
+    .endr
+    ldr.w r1, [r0, #40]
+    msr psplim, r1
+    ldr.w r1, [r0, #32]
+    msr psp, r1
+    ldr.w r1, [r0, #44]
+    msr control, r1
+    ldr.w lr, [r0, #36]
+"#
+);

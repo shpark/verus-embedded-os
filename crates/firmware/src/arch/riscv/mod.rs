@@ -1,133 +1,76 @@
-//! RISC-V port for RV32 and RV64, M-mode only, no FPU.
+//! RISC-V port for RV32 and RV64, no FPU. The kernel runs in M-mode, tasks in
+//! U-mode, except for the idle task.
 //!
-//! Tasks run in M-mode with interrupts on. Every trap saves the full register
-//! context on the task's own stack, switches to the kernel stack, and calls
-//! `handle_trap`, which returns the frame to resume. `mscratch` holds the
-//! kernel stack while a task runs and 0 while the kernel runs, so a fault in
-//! the kernel, or while saving a task's context, is recognised and reported.
-//! Hardware keeps interrupts masked until `mret`, so a kernel entry is never
-//! preempted.
+//! `mscratch` points to the save area of the running task, and is 0 while the
+//! kernel runs, so a fault in the kernel is recognised. Hardware keeps
+//! interrupts masked until `mret`, so a kernel entry is never preempted. PMP
+//! limits what tasks can access; it does not apply to M-mode.
 use crate::board::{irq, timer};
-use crate::tasks::{kernel_entry, Entered};
-use core::arch::{asm, global_asm};
+use crate::tasks::{interrupted, kernel_entry, Entered, Fault};
+use core::arch::asm;
+use kernel_core::context::{PC, SAVE_AREA, STATUS};
+use kernel_core::memory::{Access, Range};
 
 mod boot;
+mod encode;
 mod selftest;
 
-/// Saved registers. The layout is known to the assembly below.
-#[repr(C, align(16))]
-pub struct Frame {
-    ra: usize,
-    tp: usize,
-    t: [usize; 7],
-    a: [usize; 8],
-    s: [usize; 12],
-    mepc: usize,
-    mstatus: usize,
-    _pad: usize,
-}
+pub use encode::{RESTORE, SAVE};
+
 const XB: usize = core::mem::size_of::<usize>();
-const _: () = assert!(core::mem::size_of::<Frame>() == 32 * XB);
 
-global_asm!(
+/// Words as `kernel_core::context` defines them.
+#[repr(C, align(16))]
+pub struct Context([usize; SAVE_AREA]);
+
+const SP: usize = 2;
+const GP: usize = 3;
+const A0: usize = 10;
+const A7: usize = 17;
+
+trap_asm!(
     r#"
-    # Load or store one register-sized word at word index \i from \base.
-    .macro ST r, i, base=sp
-    .if {xb} == 8
-    sd \r, \i*8(\base)
-    .else
-    sw \r, \i*4(\base)
-    .endif
-    .endm
-    .macro LD r, i
-    .if {xb} == 8
-    ld \r, \i*8(sp)
-    .else
-    lw \r, \i*4(sp)
-    .endif
-    .endm
-
-    .macro FRAME op
-    \op ra, 0
-    \op tp, 1
-    \op t0, 2
-    \op t1, 3
-    \op t2, 4
-    \op t3, 5
-    \op t4, 6
-    \op t5, 7
-    \op t6, 8
-    \op a0, 9
-    \op a1, 10
-    \op a2, 11
-    \op a3, 12
-    \op a4, 13
-    \op a5, 14
-    \op a6, 15
-    \op a7, 16
-    \op s0, 17
-    \op s1, 18
-    \op s2, 19
-    \op s3, 20
-    \op s4, 21
-    \op s5, 22
-    \op s6, 23
-    \op s7, 24
-    \op s8, 25
-    \op s9, 26
-    \op s10, 27
-    \op s11, 28
-    .endm
-
     .section .text.trap, "ax", @progbits
     .balign 4
     .globl trap_entry
 trap_entry:
-    csrrw sp, mscratch, sp
-    beqz sp, 1f                 # trapped in the kernel itself
-    ST t0, -1                   # on the kernel stack
-    ST t1, -2
-    mv t1, sp
-    csrrw t0, mscratch, zero    # in the kernel from here on: if the task's sp is
-    addi sp, t0, -32*{xb}       # bad, storing the frame is a fault in the kernel
-    FRAME ST
-    mv a0, sp
-    mv sp, t1
-    LD t0, -1                   # the values of t0 and t1 that FRAME missed
-    LD t1, -2
-    ST t0, 2, a0
-    ST t1, 3, a0
-    csrr t0, mepc
-    csrr t1, mstatus
-    ST t0, 29, a0
-    ST t1, 30, a0
+    csrrw t6, mscratch, t6
+    beqz t6, 1f                 # trapped in the kernel itself
+    # SAVE, with the save area in t6
+"#,
+    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35],
+    r#"
+    csrw mscratch, zero
+    .option push
+    .option norelax
+    la gp, __global_pointer$    # the task may have changed it
+    .option pop
+    la sp, __stack_top
     call handle_trap
     .globl resume
-resume:                         # a0 = frame of the task to run
-    mv sp, a0
-    LD t0, 29
-    LD t1, 30
-    csrw mepc, t0
-    csrw mstatus, t1
-    la t0, __stack_top
-    csrw mscratch, t0
-    addi t0, sp, 31*{xb}        # another task's lr must not pair with this task's sc:
-    sc.w zero, zero, (t0)       # end the reservation, if any, by a store to the padding
-    FRAME LD
-    addi sp, sp, 32*{xb}
+resume:                         # a0 = save area of the task to run
+    sc.w zero, zero, (a0)       # another task's lr must not pair with this task's sc
+    mv t6, a0
+    # RESTORE, with the save area in t6
+"#,
+    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35],
+    r#"
     mret
 
-1:  la sp, __stack_top          # sp may be the problem, so start afresh
+1:  .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+    la sp, __stack_top          # sp may be the problem, so start afresh
     la t0, early_trap           # a second fault just exits
     csrw mtvec, t0
     call kernel_fault
-"#,
-    xb = const XB,
+"#
 );
 
 extern "C" {
     fn trap_entry();
-    fn resume(frame: *mut Frame) -> !;
+    fn resume(context: *mut Context) -> !;
 }
 
 const MSTATUS_MPP_M: usize = 0b11 << 11;
@@ -135,34 +78,74 @@ const MSTATUS_MPIE: usize = 1 << 7;
 const MIE_MTIE: usize = 1 << 7;
 const MIE_MEIE: usize = 1 << 11;
 
-const CAUSE_TIMER: usize = (1 << (usize::BITS - 1)) | 7;
-const CAUSE_EXTERNAL: usize = (1 << (usize::BITS - 1)) | 11;
-const CAUSE_ECALL_M: usize = 11;
+const INTERRUPT: usize = 1 << (usize::BITS - 1);
+const CAUSE_TIMER: usize = INTERRUPT | 7;
+const CAUSE_EXTERNAL: usize = INTERRUPT | 11;
+const CAUSE_ECALL_U: usize = 8;
 
-/// Build the first frame of a task at the top of its stack.
-///
 /// # Safety
-/// The two pointers must be the 16-byte aligned ends of an unused, writable stack.
-pub unsafe fn init_frame(_stack_bottom: *mut u8, stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mut Frame {
-    let frame = stack_top.cast::<Frame>().sub(1);
-    frame.write(Frame {
-        ra: 0,
-        tp: 0,
-        t: [0; 7],
-        a: [0; 8],
-        s: [0; 12],
-        mepc: entry as usize,
-        mstatus: MSTATUS_MPP_M | MSTATUS_MPIE,
-        _pad: 0,
-    });
-    frame
+/// `context` must be writable. `stack` must be unused memory, with 16-byte aligned ends.
+pub unsafe fn init_context(context: *mut Context, stack: Range, entry: extern "C" fn() -> !, privileged: bool) {
+    extern "C" {
+        #[link_name = "__global_pointer$"]
+        static GLOBAL_POINTER: u8;
+    }
+    let mut words = [0; SAVE_AREA];
+    words[SP] = stack.end;
+    words[GP] = &raw const GLOBAL_POINTER as usize;
+    words[PC] = entry as usize;
+    words[STATUS] = MSTATUS_MPIE | if privileged { MSTATUS_MPP_M } else { 0 };
+    context.write(Context(words));
 }
 
-/// Install the trap vector, start the tick, and enter the first task.
-///
+/// PMP matches addresses shifted right by 2.
+pub const PROTECTION_UNIT: usize = 4;
+
+const PMP_READ: usize = 1;
+const PMP_WRITE: usize = 2;
+const PMP_EXECUTE: usize = 4;
+/// Matches from the address in the entry before up to the one in this entry.
+const PMP_TOP_OF_RANGE: usize = 1 << 3;
+
+/// Each region takes two entries: one that is off, for its start, and one for
+/// its end. The stack comes first. What no entry matches is denied to U-mode.
+unsafe fn protect(regions: &[(Range, Access); 4]) {
+    let [(text, a), (rodata, b), (data, c), (stack, d)] = *regions;
+    let mut config = [0u8; 8];
+    for (i, access) in [d, a, b, c].into_iter().enumerate() {
+        let allowed = match access {
+            Access::Code => PMP_READ | PMP_EXECUTE,
+            Access::Read => PMP_READ,
+            Access::ReadWrite => PMP_READ | PMP_WRITE,
+        };
+        config[2 * i + 1] = (PMP_TOP_OF_RANGE | allowed) as u8;
+    }
+    grant_stack(stack);
+    asm!("csrw pmpaddr2, {}", "csrw pmpaddr3, {}", in(reg) text.start >> 2, in(reg) text.end >> 2);
+    asm!("csrw pmpaddr4, {}", "csrw pmpaddr5, {}", in(reg) rodata.start >> 2, in(reg) rodata.end >> 2);
+    asm!("csrw pmpaddr6, {}", "csrw pmpaddr7, {}", in(reg) data.start >> 2, in(reg) data.end >> 2);
+    #[cfg(target_pointer_width = "64")]
+    asm!("csrw pmpcfg0, {}", in(reg) u64::from_le_bytes(config));
+    #[cfg(target_pointer_width = "32")]
+    {
+        let [a, b, c, d, e, f, g, h] = config;
+        asm!("csrw pmpcfg0, {}", "csrw pmpcfg1, {}",
+            in(reg) u32::from_le_bytes([a, b, c, d]), in(reg) u32::from_le_bytes([e, f, g, h]));
+    }
+    asm!("sfence.vma");
+}
+
 /// # Safety
-/// Call once, with interrupts off, and with a frame from `init_frame`.
-pub unsafe fn start(first: *mut Frame) -> ! {
+/// Call only from the kernel, before it resumes the task with this stack.
+pub unsafe fn grant_stack(stack: Range) {
+    // The fence is for cores that cache PMP decisions with address translations.
+    asm!("csrw pmpaddr0, {}", "csrw pmpaddr1, {}", "sfence.vma", in(reg) stack.start >> 2, in(reg) stack.end >> 2);
+}
+
+/// # Safety
+/// Call once, with interrupts off, and with a context from `init_context`.
+pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
+    protect(regions);
     timer::start();
     asm!(
         "csrw mscratch, zero",
@@ -174,45 +157,51 @@ pub unsafe fn start(first: *mut Frame) -> ! {
     resume(first)
 }
 
-fn cause_and_value() -> (usize, usize) {
-    let (cause, tval): (usize, usize);
+/// `mcause`, `mepc` and `mtval`.
+fn trap_registers() -> (usize, usize, usize) {
+    let (cause, pc, value): (usize, usize, usize);
     // SAFETY: only reads trap CSRs.
-    unsafe { asm!("csrr {}, mcause", "csrr {}, mtval", out(reg) cause, out(reg) tval) };
-    (cause, tval)
+    unsafe {
+        asm!("csrr {}, mcause", "csrr {}, mepc", "csrr {}, mtval", out(reg) cause, out(reg) pc, out(reg) value)
+    };
+    (cause, pc, value)
 }
 
 #[no_mangle]
 extern "C" fn kernel_fault() -> ! {
-    let (cause, tval) = cause_and_value();
-    let mepc: usize;
-    // SAFETY: only reads a trap CSR.
-    unsafe { asm!("csrr {}, mepc", out(reg) mepc) };
-    panic!("fault in kernel: mcause={cause:#x} mepc={mepc:#x} mtval={tval:#x}");
+    let (cause, pc, value) = trap_registers();
+    panic!("fault: mcause={cause:#x} mepc={pc:#x} mtval={value:#x}");
 }
 
 #[no_mangle]
-unsafe extern "C" fn handle_trap(frame: *mut Frame) -> *mut Frame {
-    let (cause, tval) = cause_and_value();
-    let why = match cause {
+unsafe extern "C" fn handle_trap() -> *mut Context {
+    let (cause, pc, value) = trap_registers();
+    let fault = |what, address| Entered::Fault(Fault { what, pc, address });
+    kernel_entry(match cause {
         CAUSE_TIMER => {
             if !timer::ack() {
-                return frame;
+                return interrupted();
             }
             Entered::Tick
         }
         CAUSE_EXTERNAL => {
-            let Some(line) = irq::claim() else { return frame };
-            let next = kernel_entry(frame, Entered::Interrupt(line));
+            let Some(line) = irq::claim() else { return interrupted() };
+            let next = kernel_entry(Entered::Interrupt(line));
             irq::complete(line);
             return next;
         }
-        CAUSE_ECALL_M => {
-            (*frame).mepc += 4; // resume after the ecall
-            Entered::Syscall { number: (*frame).a[7], args: [(*frame).a[0], (*frame).a[1], (*frame).a[2]] }
+        CAUSE_ECALL_U => {
+            let words = &mut (*interrupted()).0;
+            words[PC] += 4; // resume after the ecall
+            Entered::Syscall { number: words[A7], args: [words[A0], words[A0 + 1], words[A0 + 2]] }
         }
-        _ => panic!("trap: mcause={cause:#x} mepc={:#x} mtval={tval:#x}", (*frame).mepc),
-    };
-    kernel_entry(frame, why)
+        0 | 1 => fault("cannot execute", Some(value)),
+        2 => fault("illegal instruction", None),
+        3 => fault("breakpoint", None),
+        4 | 5 => fault("cannot read", Some(value)),
+        6 | 7 => fault("cannot write", Some(value)),
+        _ => panic!("trap: mcause={cause:#x} mepc={pc:#x} mtval={value:#x}"),
+    })
 }
 
 pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
@@ -222,26 +211,22 @@ pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
 }
 
 /// # Safety
-/// `frame` must be the saved context of a task inside `syscall`.
-pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
-    (*frame).a[0] = a;
-    (*frame).a[1] = b;
+/// `context` must be that of a task inside `syscall`.
+pub unsafe fn set_result(context: *mut Context, [a, b]: [usize; 2]) {
+    (*context).0[A0] = a;
+    (*context).0[A0 + 1] = b;
+}
+
+/// # Safety
+/// `context` must be initialised.
+pub unsafe fn pc(context: *mut Context) -> usize {
+    (*context).0[PC]
 }
 
 /// Mask interrupts for good; used when panicking.
 pub fn mask_interrupts() {
     // SAFETY: clears mstatus.MIE only.
     unsafe { asm!("csrci mstatus, 8") };
-}
-
-/// Run `f` with interrupts masked.
-pub fn masked<T>(f: impl FnOnce() -> T) -> T {
-    let old: usize;
-    // SAFETY: clears mstatus.MIE, and sets it again only if it was set.
-    unsafe { asm!("csrrci {}, mstatus, 8", out(reg) old) };
-    let result = f();
-    unsafe { asm!("csrs mstatus, {}", in(reg) old & 8) };
-    result
 }
 
 pub fn wait_for_interrupt() {

@@ -5,7 +5,7 @@
 
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use firmware::sync::{Error::TimedOut, Mutex, Queue, Semaphore};
-use firmware::{board, println, tasks};
+use firmware::{println, tasks};
 use kernel_core::ring::QUEUE_CAPACITY;
 
 const LIMIT: u32 = 5;
@@ -70,7 +70,7 @@ extern "C" fn mid() -> ! {
     MID_RAN.store(true, Relaxed);
     println!("timeout: boost ended");
     println!("timeout: pass");
-    board::exit(0)
+    tasks::shutdown(0)
 }
 
 extern "C" fn low() -> ! {
