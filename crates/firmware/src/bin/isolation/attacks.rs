@@ -133,8 +133,9 @@ fn attack(index: usize) {
 extern "C" fn attacker() -> ! {
     let index = NEXT.load(Relaxed);
     NEXT.store(index + 1, Relaxed);
-    // One after another, once the victim has published its stack.
-    tasks::sleep(2 + 3 * index as u32);
+    // One after another, once the victim has published its stack. The report of a
+    // fault takes many ticks on a real UART.
+    tasks::sleep(2 + 20 * index as u32);
     attack(index);
     tasks::stop()
 }
@@ -144,7 +145,7 @@ extern "C" fn victim() -> ! {
     VICTIM_STACK.store(&raw const secret as usize, Relaxed);
     let _held = HELD.lock().unwrap();
     for _ in 0..30 {
-        tasks::sleep(1);
+        tasks::sleep(4);
         assert!(secret.iter().all(|&word| core::hint::black_box(word) == 0x5ec_4e7), "stack changed");
         ALIVE.store(ALIVE.load(Relaxed) + 1, Relaxed);
     }

@@ -6,7 +6,7 @@
 //! interrupts masked until `mret`, so a kernel entry is never preempted. PMP
 //! limits what tasks can access; it does not apply to M-mode.
 use crate::board::{irq, pmp, timer, FAULT_ADDRESS};
-use crate::tasks::{interrupted, kernel_entry, serve, Entered, Fault};
+use crate::tasks::{interrupted, kernel_entry, running_stack, serve, Entered, Fault};
 use core::arch::asm;
 use kernel_core::context::{PC, SAVE_AREA, STATUS};
 use kernel_core::memory::{napot, Access, Range};
@@ -200,6 +200,8 @@ unsafe extern "C" fn handle_trap() -> *mut Context {
         }
         0 | 1 => fault("cannot execute", address),
         2 => fault("illegal instruction", None),
+        // Not every chip tells the address, from which one could see it too.
+        6 | 7 if (*interrupted()).0[SP] < running_stack().start => fault("stack overflow", address),
         3 => fault("breakpoint", None),
         4 | 5 => fault("cannot read", address),
         6 | 7 => fault("cannot write", address),

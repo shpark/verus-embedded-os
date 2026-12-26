@@ -2,7 +2,14 @@
 const UART_THR: *mut u8 = 0x1000_0000 as *mut u8;
 const UART_LSR: *const u8 = 0x1000_0005 as *const u8;
 const LSR_THR_EMPTY: u8 = 1 << 5;
+// CLINT
+const MTIMECMP: usize = 0x0200_4000;
+const MTIME: usize = 0x0200_BFF8;
+const MTIME_HZ: u64 = 10_000_000;
 const FINISHER: *mut u32 = 0x10_0000 as *mut u32;
+
+#[path = "mtimer.rs"]
+pub mod timer;
 
 /// QEMU needs no UART setup.
 pub fn init() {}
@@ -101,56 +108,5 @@ pub mod irq {
         if line != super::timer::IRQ {
             CLAIM.write_volatile(line as u32);
         }
-    }
-}
-
-pub mod timer {
-    //! CLINT machine timer. Accessed as 32-bit halves, which work on RV32 and RV64.
-    const MTIMECMP: *mut u32 = 0x0200_4000 as *mut u32;
-    const MTIME: *const u32 = 0x0200_BFF8 as *const u32;
-    /// Not a line of the PLIC.
-    pub const IRQ: usize = 0;
-    const CLOCK_HZ: u64 = 10_000_000;
-    const CYCLES_PER_TICK: u64 = CLOCK_HZ / crate::board::TICK_HZ;
-
-    unsafe fn now() -> u64 {
-        loop {
-            let hi = MTIME.add(1).read_volatile();
-            let lo = MTIME.read_volatile();
-            if MTIME.add(1).read_volatile() == hi {
-                return (hi as u64) << 32 | lo as u64;
-            }
-        }
-    }
-
-    unsafe fn set_deadline(t: u64) {
-        // High word to max first, so no intermediate value is in the past.
-        MTIMECMP.add(1).write_volatile(u32::MAX);
-        MTIMECMP.write_volatile(t as u32);
-        MTIMECMP.add(1).write_volatile((t >> 32) as u32);
-    }
-
-    /// # Safety
-    /// Call once, with interrupts off.
-    pub unsafe fn start() {
-        set_deadline(now() + CYCLES_PER_TICK);
-        core::arch::asm!("csrs mie, {}", in(reg) 1 << 7);
-    }
-
-    /// Step from the previous deadline, not from now, so ticks do not drift.
-    /// If the host stalled us, the missed ticks are delivered back to back.
-    ///
-    /// # Safety
-    /// Call only from the timer interrupt.
-    pub unsafe fn ack() -> bool {
-        let lo = MTIMECMP.read_volatile() as u64;
-        let hi = MTIMECMP.add(1).read_volatile() as u64;
-        let deadline = hi << 32 | lo;
-        // The interrupt may stay pending for a moment after the deadline has moved.
-        if now() < deadline {
-            return false;
-        }
-        set_deadline(deadline + CYCLES_PER_TICK);
-        true
     }
 }
