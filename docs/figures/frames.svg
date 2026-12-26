@@ -1,0 +1,64 @@
+<svg width="627" height="257" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -48 627 257" role="img" aria-labelledby="frames-t frames-d" xmlns="http://www.w3.org/2000/svg">
+<title id="frames-t">Saved context of a task</title>
+<desc id="frames-d">Three stacks, higher addresses at the top. RISC-V: 32 words written by the trap handler: general registers, then mepc and mstatus. arm64: 34 words written by the handler: x0 to x30, elr, spsr. Armv8-M: 17 words: 8 stacked by hardware, and 9 saved by the handler.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="-8" y="-48" width="627" height="257" fill="#fff"/>
+<text class="name" x="85" y="-28" text-anchor="middle">RISC-V</text>
+<text x="85" y="-10" text-anchor="middle">32 words</text>
+<rect class="wave" x="0" y="0" width="170" height="40"/>
+<text x="85" y="25" text-anchor="middle">padding</text>
+<rect class="wave" x="0" y="40" width="170" height="40"/>
+<text x="85" y="65" text-anchor="middle">mepc, mstatus</text>
+<rect class="wave" x="0" y="80" width="170" height="40"/>
+<text x="85" y="105" text-anchor="middle">s0 to s11</text>
+<rect class="wave" x="0" y="120" width="170" height="40"/>
+<text x="85" y="145" text-anchor="middle">t0 to t6, a0 to a7</text>
+<rect class="wave" x="0" y="160" width="170" height="40"/>
+<text x="85" y="185" text-anchor="middle">ra, tp</text>
+<text class="name" x="305" y="-28" text-anchor="middle">arm64</text>
+<text x="305" y="-10" text-anchor="middle">34 words</text>
+<rect class="wave" x="220" y="0" width="170" height="40"/>
+<text x="305" y="25" text-anchor="middle">padding</text>
+<rect class="wave" x="220" y="40" width="170" height="40"/>
+<text x="305" y="65" text-anchor="middle">elr, spsr</text>
+<rect class="wave" x="220" y="80" width="170" height="40"/>
+<text x="305" y="105" text-anchor="middle">x19 to x30</text>
+<rect class="wave" x="220" y="120" width="170" height="40"/>
+<text x="305" y="145" text-anchor="middle">x8 to x18</text>
+<rect class="wave" x="220" y="160" width="170" height="40"/>
+<text x="305" y="185" text-anchor="middle">x0 to x7</text>
+<text class="name" x="525" y="-28" text-anchor="middle">Armv8-M</text>
+<text x="525" y="-10" text-anchor="middle">17 words</text>
+<rect class="bar" x="440" y="0" width="170" height="40"/>
+<text x="525" y="25" text-anchor="middle">pc, xpsr</text>
+<rect class="bar" x="440" y="40" width="170" height="40"/>
+<text x="525" y="65" text-anchor="middle">r12, lr</text>
+<rect class="bar" x="440" y="80" width="170" height="40"/>
+<text x="525" y="105" text-anchor="middle">r0 to r3</text>
+<rect class="wave" x="440" y="120" width="170" height="40"/>
+<text x="525" y="145" text-anchor="middle">exc_return</text>
+<rect class="wave" x="440" y="160" width="170" height="40"/>
+<text x="525" y="185" text-anchor="middle">r4 to r11</text>
+</svg>

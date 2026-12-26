@@ -1,0 +1,52 @@
+<svg width="557" height="205" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -8 557 205" role="img" aria-labelledby="refinement-t refinement-d" xmlns="http://www.w3.org/2000/svg">
+<title id="refinement-t">What the proof says</title>
+<desc id="refinement-d">Top row: abstract state before, an arrow named next, abstract state after. Bottom row: Kernel before, an arrow named step(event), Kernel after. Vertical arrows named view lead from each Kernel to its abstract state.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="-8" y="-8" width="557" height="205" fill="#fff"/>
+<rect class="wave" x="0" y="0" width="190" height="58"/>
+<text class="name" x="95" y="25" text-anchor="middle">State</text>
+<text x="95" y="43" text-anchor="middle">before</text>
+<rect class="wave" x="0" y="130" width="190" height="58"/>
+<text class="name" x="95" y="155" text-anchor="middle">Kernel</text>
+<text x="95" y="173" text-anchor="middle">before</text>
+<path class="wave second" fill="none" d="M 95 130 L 95 64"/>
+<path class="dot" d="M95 58 L98.8 67 L91.2 67 Z"/>
+<text x="107" y="99" text-anchor="start">view</text>
+<rect class="wave" x="350" y="0" width="190" height="58"/>
+<text class="name" x="445" y="25" text-anchor="middle">State</text>
+<text x="445" y="43" text-anchor="middle">after</text>
+<rect class="wave" x="350" y="130" width="190" height="58"/>
+<text class="name" x="445" y="155" text-anchor="middle">Kernel</text>
+<text x="445" y="173" text-anchor="middle">after</text>
+<path class="wave second" fill="none" d="M 445 130 L 445 64"/>
+<path class="dot" d="M445 58 L448.8 67 L441.2 67 Z"/>
+<text x="457" y="99" text-anchor="start">view</text>
+<path class="wave" fill="none" d="M 190 29 L 344 29"/>
+<path class="dot" d="M350 29 L341 32.8 L341 25.2 Z"/>
+<text x="270" y="19" text-anchor="middle">next(event)</text>
+<path class="wave" fill="none" d="M 190 159 L 344 159"/>
+<path class="dot" d="M350 159 L341 162.8 L341 155.2 Z"/>
+<text x="270" y="149" text-anchor="middle">step(event)</text>
+</svg>

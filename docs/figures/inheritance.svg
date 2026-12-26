@@ -1,0 +1,90 @@
+<svg width="760" height="294" style="color:#000;--figure-bg:#fff" class="dia" viewBox="0 0 760 294" role="img" aria-labelledby="inheritance-t inheritance-d" xmlns="http://www.w3.org/2000/svg">
+<title id="inheritance-t">Priority inheritance through two mutexes</title>
+<desc id="inheritance-d">Four tasks with priorities high 4, mid 3, link 2 and low 1. Low holds mutex A. Link holds B and waits for A from 8. High waits for B from 6. Mid is ready from 10. Low runs at priority 4 until it unlocks A at 18. Link then runs at priority 4 until it unlocks B at 22. High runs until 26. Only then mid runs.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="0" y="0" width="760" height="294" fill="#fff"/>
+<text class="num" x="108" y="18" text-anchor="end">time (ticks)</text>
+<text class="num" x="120.0" y="18" text-anchor="middle">0</text>
+<line class="axis" x1="120.0" y1="24" x2="120.0" y2="31"/>
+<text class="num" x="202.7" y="18" text-anchor="middle">4</text>
+<line class="axis" x1="202.7" y1="24" x2="202.7" y2="31"/>
+<text class="num" x="244.0" y="18" text-anchor="middle">6</text>
+<line class="axis" x1="244.0" y1="24" x2="244.0" y2="31"/>
+<text class="num" x="285.3" y="18" text-anchor="middle">8</text>
+<line class="axis" x1="285.3" y1="24" x2="285.3" y2="31"/>
+<text class="num" x="326.7" y="18" text-anchor="middle">10</text>
+<line class="axis" x1="326.7" y1="24" x2="326.7" y2="31"/>
+<text class="num" x="492.0" y="18" text-anchor="middle">18</text>
+<line class="axis" x1="492.0" y1="24" x2="492.0" y2="31"/>
+<text class="num" x="574.7" y="18" text-anchor="middle">22</text>
+<line class="axis" x1="574.7" y1="24" x2="574.7" y2="31"/>
+<text class="num" x="657.3" y="18" text-anchor="middle">26</text>
+<line class="axis" x1="657.3" y1="24" x2="657.3" y2="31"/>
+<text class="num" x="740.0" y="18" text-anchor="middle">30</text>
+<line class="axis" x1="740.0" y1="24" x2="740.0" y2="31"/>
+<line class="axis" x1="120" y1="31" x2="740.0" y2="31"/>
+<text class="" x="108" y="63.0" text-anchor="end">High (4)</text>
+<line class="axis" x1="120" y1="70" x2="740" y2="70"/>
+<rect class="blank" x="244" y="46" width="20.7" height="24"/>
+<rect class="bar" x="244" y="46" width="20.7" height="24"/>
+<rect class="blank" x="574.7" y="46" width="82.6" height="24"/>
+<rect class="bar" x="574.7" y="46" width="82.6" height="24"/>
+<text class="" x="616" y="63" text-anchor="middle">has B</text>
+<text class="" x="108" y="123.0" text-anchor="end">Mid (3)</text>
+<line class="axis" x1="120" y1="130" x2="740" y2="130"/>
+<rect class="blank" x="326.7" y="106" width="330.6" height="24"/>
+<rect class="wave" x="326.7" y="106" width="330.6" height="24"/>
+<text class="" x="492" y="123" text-anchor="middle">ready</text>
+<rect class="blank" x="657.3" y="106" width="82.7" height="24"/>
+<rect class="bar" x="657.3" y="106" width="82.7" height="24"/>
+<text class="" x="698.6" y="123" text-anchor="middle">mid</text>
+<text class="" x="108" y="183.0" text-anchor="end">Link (2)</text>
+<line class="axis" x1="120" y1="190" x2="740" y2="190"/>
+<rect class="blank" x="202.7" y="166" width="41.3" height="24"/>
+<rect class="bar" x="202.7" y="166" width="41.3" height="24"/>
+<rect class="blank" x="244" y="166" width="20.7" height="24"/>
+<rect class="wave" x="244" y="166" width="20.7" height="24"/>
+<rect class="blank" x="264.7" y="166" width="20.6" height="24"/>
+<rect class="bar" x="264.7" y="166" width="20.6" height="24"/>
+<rect class="blank" x="492" y="166" width="82.7" height="24"/>
+<rect class="bar" x="492" y="166" width="82.7" height="24"/>
+<text class="" x="533.4" y="183" text-anchor="middle">has A, B</text>
+<text class="" x="108" y="243.0" text-anchor="end">Low (1)</text>
+<line class="axis" x1="120" y1="250" x2="740" y2="250"/>
+<rect class="blank" x="120" y="226" width="82.7" height="24"/>
+<rect class="bar" x="120" y="226" width="82.7" height="24"/>
+<text class="" x="161.3" y="243" text-anchor="middle">has A</text>
+<rect class="blank" x="202.7" y="226" width="82.6" height="24"/>
+<rect class="wave" x="202.7" y="226" width="82.6" height="24"/>
+<rect class="blank" x="285.3" y="226" width="206.7" height="24"/>
+<rect class="bar" x="285.3" y="226" width="206.7" height="24"/>
+<text class="" x="388.6" y="243" text-anchor="middle">has A, runs at 4</text>
+<line class="dimline" x1="285.3" y1="282" x2="574.7" y2="282"/>
+<line class="dimline" x1="285.3" y1="277" x2="285.3" y2="287"/>
+<line class="dimline" x1="574.7" y1="277" x2="574.7" y2="287"/>
+<path class="dot" d="M285.3 282 L294.3 278.2 L294.3 285.8 Z"/>
+<path class="dot" d="M574.7 282 L565.7 285.8 L565.7 278.2 Z"/>
+<text class="num" x="430.0" y="274" text-anchor="middle">boosted to 4</text>
+</svg>

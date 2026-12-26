@@ -19,7 +19,8 @@ pub struct Frame {
     exc_return: u32,
     r0: u32,
     r1: u32,
-    r2_r3_r12_lr: [u32; 4],
+    r2: u32,
+    r3_r12_lr: [u32; 3],
     pc: u32,
     xpsr: u32,
 }
@@ -84,7 +85,8 @@ pub unsafe fn init_frame(stack_top: *mut u8, entry: extern "C" fn() -> !) -> *mu
         exc_return: EXC_RETURN_THREAD_PSP,
         r0: 0,
         r1: 0,
-        r2_r3_r12_lr: [0; 4],
+        r2: 0,
+        r3_r12_lr: [0; 3],
         pc: entry as usize as u32 & !1,
         xpsr: XPSR_THUMB,
     });
@@ -126,14 +128,25 @@ unsafe extern "C" fn handle_trap(frame: *mut Frame, is_tick: u32) -> *mut Frame 
         }
         Entered::Tick
     } else {
-        Entered::Syscall { number: (*frame).r1 as usize, arg: (*frame).r0 as usize }
+        Entered::Syscall {
+            number: (*frame).r2 as usize,
+            args: [(*frame).r0 as usize, (*frame).r1 as usize],
+        }
     };
     kernel_entry(frame, why)
 }
 
-pub fn syscall(number: usize, arg: usize) {
-    // SAFETY: the trap handler preserves every register.
-    unsafe { asm!("svc #0", in("r1") number, in("r0") arg) };
+pub fn syscall(number: usize, [mut a, mut b]: [usize; 2]) -> [usize; 2] {
+    // SAFETY: the trap handler preserves every register but the results.
+    unsafe { asm!("svc #0", in("r2") number, inout("r0") a, inout("r1") b) };
+    [a, b]
+}
+
+/// # Safety
+/// `frame` must be the saved context of a task inside `syscall`.
+pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
+    (*frame).r0 = a as u32;
+    (*frame).r1 = b as u32;
 }
 
 /// Mask interrupts for good; used when panicking.

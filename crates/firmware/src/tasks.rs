@@ -1,16 +1,28 @@
-//! Glue between the architecture layer and the verified scheduler: task
-//! stacks, saved contexts, and system calls.
+//! Glue between the architecture layer and the verified kernel: task stacks,
+//! saved contexts, and system calls.
 use crate::arch::{self, Frame};
+use crate::sync::Refused;
+use crate::App;
 use core::cell::UnsafeCell;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use kernel_core::sched::{Event, Kernel, IDLE};
-use kernel_core::types::{Priority, MAX_TASKS};
+use kernel_core::kernel::{Event, Kernel, Status};
+use kernel_core::sched::IDLE;
+use kernel_core::types::{Priority, TaskId, MAX_TASKS};
 
 const STACK_SIZE: usize = 4096;
+/// Fills the lowest words of each stack. If it changes, the stack overflowed.
+const CANARY: usize = 0x5afe_57ac;
+const CANARY_WORDS: usize = 4;
 
 const SYS_YIELD: usize = 0;
 const SYS_SLEEP: usize = 1;
+pub(crate) const SYS_SEM_TAKE: usize = 2;
+pub(crate) const SYS_SEM_GIVE: usize = 3;
+pub(crate) const SYS_LOCK: usize = 4;
+pub(crate) const SYS_UNLOCK: usize = 5;
+pub(crate) const SYS_SEND: usize = 6;
+pub(crate) const SYS_RECEIVE: usize = 7;
 
 pub type Entry = extern "C" fn() -> !;
 
@@ -19,19 +31,25 @@ struct Stack([u8; STACK_SIZE]);
 
 struct Table {
     frames: [*mut Frame; MAX_TASKS],
+    /// The task is inside a system call whose result it has not received yet.
+    awaits_result: [bool; MAX_TASKS],
     current: usize,
     kernel: Option<Kernel>,
 }
 
 /// Data touched only by boot code and trap handlers, which never overlap.
 struct KernelCell<T>(UnsafeCell<T>);
-// SAFETY: single hart, and every access runs with interrupts masked.
+// SAFETY: single core, and every access runs with interrupts masked.
 unsafe impl<T> Sync for KernelCell<T> {}
 
 static STACKS: KernelCell<[Stack; MAX_TASKS]> =
     KernelCell(UnsafeCell::new([const { Stack([0; STACK_SIZE]) }; MAX_TASKS]));
-static TABLE: KernelCell<Table> =
-    KernelCell(UnsafeCell::new(Table { frames: [null_mut(); MAX_TASKS], current: IDLE, kernel: None }));
+static TABLE: KernelCell<Table> = KernelCell(UnsafeCell::new(Table {
+    frames: [null_mut(); MAX_TASKS],
+    awaits_result: [false; MAX_TASKS],
+    current: IDLE,
+    kernel: None,
+}));
 static TICKS: AtomicU32 = AtomicU32::new(0);
 
 extern "C" fn idle() -> ! {
@@ -40,20 +58,39 @@ extern "C" fn idle() -> ! {
     }
 }
 
-unsafe fn new_frame(index: usize, entry: Entry) -> *mut Frame {
-    let top = STACKS.0.get().cast::<Stack>().add(index + 1).cast::<u8>();
-    arch::init_frame(top, entry)
+fn stack_bottom(index: usize) -> *mut usize {
+    STACKS.0.get().cast::<Stack>().wrapping_add(index).cast()
 }
 
-/// Create the tasks, given as (priority, entry), and run the scheduler's first choice.
+unsafe fn new_frame(index: usize, entry: Entry) -> *mut Frame {
+    for i in 0..CANARY_WORDS {
+        stack_bottom(index).add(i).write(CANARY);
+    }
+    arch::init_frame(stack_bottom(index).cast::<u8>().add(STACK_SIZE), entry)
+}
+
+/// Stop if the task has used its whole stack. An overflow has then already
+/// written below the stack, so continuing would not be safe.
+unsafe fn check_stack(index: usize, frame: *mut Frame) {
+    let bottom = stack_bottom(index);
+    let intact = (0..CANARY_WORDS).all(|i| bottom.add(i).read_volatile() == CANARY);
+    if !intact || (frame as usize) < bottom as usize {
+        panic!("stack overflow in task {index}");
+    }
+}
+
+/// Create the tasks and run the scheduler's first choice.
 ///
 /// # Safety
 /// Call once from boot code, with interrupts off.
-pub unsafe fn run(tasks: &[(usize, Entry)]) -> ! {
+pub(crate) unsafe fn run(app: &App) -> ! {
     let table = &mut *TABLE.0.get();
     let mut kernel = Kernel::new();
+    for &(index, units) in app.semaphores {
+        assert!(kernel.init_semaphore(index, units), "no semaphore {index}");
+    }
     table.frames[IDLE] = new_frame(IDLE, idle);
-    for &(level, entry) in tasks {
+    for &(level, entry) in app.tasks {
         let priority = Priority::new(level).expect("priority out of range");
         let id = kernel.add_task(priority).expect("too many tasks");
         table.frames[id.index] = new_frame(id.index, entry);
@@ -67,7 +104,7 @@ pub unsafe fn run(tasks: &[(usize, Entry)]) -> ! {
 
 pub enum Entered {
     Tick,
-    Syscall { number: usize, arg: usize },
+    Syscall { number: usize, args: [usize; 2] },
 }
 
 /// Handle one kernel entry: save the interrupted task's context and return
@@ -76,19 +113,47 @@ pub enum Entered {
 /// # Safety
 /// Call only from the trap handler, with interrupts masked.
 pub unsafe fn kernel_entry(frame: *mut Frame, why: Entered) -> *mut Frame {
+    let table = &mut *TABLE.0.get();
+    check_stack(table.current, frame);
     let event = match why {
         Entered::Tick => {
             TICKS.store(TICKS.load(Relaxed).wrapping_add(1), Relaxed);
             Event::Tick
         }
-        Entered::Syscall { number: SYS_YIELD, .. } => Event::Yield,
-        Entered::Syscall { number: SYS_SLEEP, arg } => Event::Sleep(arg.min(u32::MAX as usize) as u32),
-        Entered::Syscall { number, .. } => panic!("unknown system call {number}"),
+        Entered::Syscall { number, args: [a, b] } => {
+            table.awaits_result[table.current] = number > SYS_SLEEP;
+            match number {
+                SYS_YIELD => Event::Yield,
+                SYS_SLEEP => Event::Sleep(a.min(u32::MAX as usize) as u32),
+                SYS_SEM_TAKE => Event::SemTake(a),
+                SYS_SEM_GIVE => Event::SemGive(a),
+                SYS_LOCK => Event::Lock(a),
+                SYS_UNLOCK => Event::Unlock(a),
+                SYS_SEND => Event::Send(a, b),
+                SYS_RECEIVE => Event::Receive(a),
+                _ => panic!("unknown system call {number}"),
+            }
+        }
     };
-    let table = &mut *TABLE.0.get();
     table.frames[table.current] = frame;
-    table.current = table.kernel.as_mut().expect("kernel not started").step(event).index;
-    table.frames[table.current]
+    let kernel = table.kernel.as_mut().expect("kernel not started");
+    let id: TaskId = kernel.step(event);
+    let next = table.frames[id.index];
+    // A task that blocked gets its result only when it runs again: only then is it final.
+    if core::mem::take(&mut table.awaits_result[id.index]) {
+        let (status, message) = kernel.result(id);
+        arch::set_result(next, [(status != Status::Done) as usize, message]);
+    }
+    table.current = id.index;
+    next
+}
+
+/// Make a system call on a kernel object.
+pub(crate) fn call(number: usize, a: usize, b: usize) -> Result<usize, Refused> {
+    match arch::syscall(number, [a, b]) {
+        [0, message] => Ok(message),
+        _ => Err(Refused),
+    }
 }
 
 /// Ticks since boot. Wraps around.
@@ -98,11 +163,11 @@ pub fn ticks() -> u32 {
 
 /// Give up the CPU to a ready task of the same priority, if there is one.
 pub fn yield_now() {
-    arch::syscall(SYS_YIELD, 0);
+    arch::syscall(SYS_YIELD, [0, 0]);
 }
 
 /// Sleep until the `ticks`th timer tick from now. The first tick may come at
 /// any moment, so the delay lies between `ticks - 1` and `ticks` periods.
 pub fn sleep(ticks: u32) {
-    arch::syscall(SYS_SLEEP, ticks as usize);
+    arch::syscall(SYS_SLEEP, [ticks as usize, 0]);
 }

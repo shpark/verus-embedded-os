@@ -188,16 +188,24 @@ unsafe extern "C" fn handle_trap(frame: *mut Frame) -> *mut Frame {
         CAUSE_TIMER => return frame,
         CAUSE_ECALL_M => {
             (*frame).mepc += 4; // resume after the ecall
-            Entered::Syscall { number: (*frame).a[7], arg: (*frame).a[0] }
+            Entered::Syscall { number: (*frame).a[7], args: [(*frame).a[0], (*frame).a[1]] }
         }
         _ => panic!("trap: mcause={cause:#x} mepc={:#x} mtval={tval:#x}", (*frame).mepc),
     };
     kernel_entry(frame, why)
 }
 
-pub fn syscall(number: usize, arg: usize) {
-    // SAFETY: the trap handler preserves every register.
-    unsafe { asm!("ecall", in("a7") number, in("a0") arg) };
+pub fn syscall(number: usize, [mut a, mut b]: [usize; 2]) -> [usize; 2] {
+    // SAFETY: the trap handler preserves every register but the results.
+    unsafe { asm!("ecall", in("a7") number, inout("a0") a, inout("a1") b) };
+    [a, b]
+}
+
+/// # Safety
+/// `frame` must be the saved context of a task inside `syscall`.
+pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
+    (*frame).a[0] = a;
+    (*frame).a[1] = b;
 }
 
 /// Mask interrupts for good; used when panicking.

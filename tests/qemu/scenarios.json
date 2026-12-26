@@ -10,7 +10,8 @@
     ],
     "must_not_contain": [
       "PANIC:"
-    ]
+    ],
+    "image": "m1"
   },
   {
     "name": "m1-preempt",
@@ -30,7 +31,8 @@
       "task:high run",
       "task:low resume",
       "m1: pass"
-    ]
+    ],
+    "image": "m1"
   },
   {
     "name": "m1-sleep-wake",
@@ -50,7 +52,8 @@
       "task:low run",
       "task:high wake",
       "m1: pass"
-    ]
+    ],
+    "image": "m1"
   },
   {
     "name": "context-switch",
@@ -63,6 +66,77 @@
     ],
     "must_not_contain": [
       "PANIC:"
+    ],
+    "image": "m1"
+  },
+  {
+    "name": "ipc",
+    "image": "ipc",
+    "description": "Queues block when full and empty and keep their order; semaphores wake waiters.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "PANIC:"
+    ],
+    "ordered_patterns": [
+      "ipc: queue is full",
+      "ipc: producer waited for room",
+      "ipc: all sent",
+      "ipc: all received",
+      "ipc: semaphore woke a waiter",
+      "ipc: pass"
+    ]
+  },
+  {
+    "name": "mutex",
+    "image": "mutex",
+    "description": "Priority inheritance through a chain of two mutexes.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "PANIC:"
+    ],
+    "ordered_patterns": [
+      "mutex: low locked A",
+      "mutex: high waits for B",
+      "mutex: link waits for A",
+      "mutex: low unlocks A",
+      "mutex: link locked A",
+      "mutex: high locked B",
+      "mutex: mid runs",
+      "mutex: pass"
+    ]
+  },
+  {
+    "name": "stress",
+    "image": "stress",
+    "description": "All kernel objects under load with random timing.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 40,
+    "must_not_contain": [
+      "PANIC:"
+    ],
+    "ordered_patterns": [
+      "stress: pass"
+    ]
+  },
+  {
+    "name": "overflow",
+    "image": "overflow",
+    "description": "A stack overflow stops the system with a report.",
+    "enabled_by_default": true,
+    "expected_exit": 1,
+    "timeout": 15,
+    "must_not_contain": [
+      "went unnoticed"
+    ],
+    "ordered_patterns": [
+      "overflow: start",
+      "PANIC: .*",
+      "stack overflow in task 2"
     ]
   }
 ]

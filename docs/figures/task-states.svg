@@ -1,0 +1,47 @@
+<svg width="585" height="147" style="color:#000;--figure-bg:#fff" class="dia" viewBox="8 -2 585 147" role="img" aria-labelledby="task-states-t task-states-d" xmlns="http://www.w3.org/2000/svg">
+<title id="task-states-t">States of a task</title>
+<desc id="task-states-d">Three states: ready, sleeping and blocked. The scheduler runs the best ready task. sleep(n) moves the running task to sleeping, the n-th tick moves it back. A call on an unavailable object moves it to blocked, and a hand-over by another task moves it back.</desc>
+<style>
+.dia text { fill: currentColor; font: 14px "Open Sans", system-ui, sans-serif; }
+.dia .name { font-weight: 600; }                       /* names of blocks and states */
+.dia .num { font-variant-numeric: tabular-nums; }
+.dia .small, .dia .sub { font-size: 12px; }
+.dia .lab { paint-order: stroke; stroke: var(--figure-bg, var(--bg, #fff)); stroke-width: 4px; stroke-linejoin: round; }  /* text on a grid or guide */
+.dia .wave { stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linejoin: round; }
+.dia .second { stroke-dasharray: 7 4; } .dia .third { stroke-dasharray: 2 4; }   /* second and third curve */
+.dia .axis, .dia .dimline { stroke: currentColor; stroke-width: 1; fill: none; }
+.dia .grid { stroke: currentColor; stroke-width: 1; opacity: .2; fill: none; }
+.dia .guide { stroke: currentColor; stroke-width: 1; opacity: .65; stroke-dasharray: 4 4; fill: none; }
+.dia .dot { fill: currentColor; stroke: none; }
+.dia .blank { fill: var(--figure-bg, var(--bg, #fff)); stroke: none; }
+.dia .shade { fill: currentColor; fill-opacity: .12; stroke: none; }
+.dia .key { fill: currentColor; fill-opacity: .28; stroke: none; }   /* the one term of a calculation that matters */
+.dia .changing, .dia .bar { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-width: 1.6; }
+.dia .unknown { fill: currentColor; fill-opacity: .3; stroke: currentColor; stroke-width: 1.6; }
+.dia .window { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 2; }   /* setup and hold time */
+.dia .blue { --hue: var(--figure-blue, #2a7fc1); } .dia .orange { --hue: var(--figure-orange, #c77700); } .dia .red { --hue: var(--figure-red, #d0402b); }
+.dia path:is(.blue, .orange, .red) { stroke: var(--hue); } .dia path.bar:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; stroke: currentColor; }
+.dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
+.dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
+</style>
+<rect x="8" y="-2" width="585" height="147" fill="#fff"/>
+<circle class="wave" cx="300" cy="70" r="44"/>
+<text class="name" x="300" y="67" text-anchor="middle">READY</text>
+<text class="small" x="300" y="84" text-anchor="middle">(one runs)</text>
+<circle class="wave" cx="60" cy="70" r="44"/>
+<text class="name" x="60" y="75" text-anchor="middle">SLEEPING</text>
+<circle class="wave" cx="540" cy="70" r="44"/>
+<text class="name" x="540" y="75" text-anchor="middle">BLOCKED</text>
+<path class="wave" d="M 261.9 48 C 220 20 140 20 103.1 44.7"/>
+<path class="dot" d="M98.1 48 L103.5 39.8 L107.7 46.2 Z"/>
+<path class="wave" d="M 98.1 92 C 140 120 220 120 256.9 95.3"/>
+<path class="dot" d="M261.9 92 L256.5 100.2 L252.3 93.8 Z"/>
+<path class="wave" d="M 338.1 48 C 380 20 460 20 496.9 44.7"/>
+<path class="dot" d="M501.9 48 L492.3 46.2 L496.5 39.8 Z"/>
+<path class="wave" d="M 501.9 92 C 460 120 380 120 343.1 95.3"/>
+<path class="dot" d="M338.1 92 L347.7 93.8 L343.5 100.2 Z"/>
+<text x="180" y="18" text-anchor="middle">sleep(n)</text>
+<text x="180" y="132" text-anchor="middle">n-th tick</text>
+<text x="420" y="18" text-anchor="middle">object unavailable</text>
+<text x="420" y="132" text-anchor="middle">handed over</text>
+</svg>

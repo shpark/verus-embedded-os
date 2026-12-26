@@ -28,7 +28,7 @@ firmware() {
     local t rc=0 pids=()
     cargo build -q -p firmware --locked "${targets[@]/#/--target=}" || return 1
     for t in "${targets[@]}"; do
-        scripts/qemu-test.py --elf "target/$t/debug/firmware" >"$logs/$t" 2>&1 & pids+=($!)
+        scripts/qemu-test.py --elf-dir "target/$t/debug" >"$logs/$t" 2>&1 & pids+=($!)
     done
     for t in "${!targets[@]}"; do
         wait "${pids[$t]}" || rc=1

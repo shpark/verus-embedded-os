@@ -161,14 +161,22 @@ unsafe extern "C" fn handle_trap(frame: *mut Frame, is_irq: usize) -> *mut Frame
         if esr >> 26 & 0x3f != EC_SVC64 {
             panic!("trap: esr={esr:#x} elr={elr:#x} far={far:#x}");
         }
-        Entered::Syscall { number: (*frame).x[8], arg: (*frame).x[0] }
+        Entered::Syscall { number: (*frame).x[8], args: [(*frame).x[0], (*frame).x[1]] }
     };
     kernel_entry(frame, why)
 }
 
-pub fn syscall(number: usize, arg: usize) {
-    // SAFETY: the trap handler preserves every register.
-    unsafe { asm!("svc #0", in("x8") number, in("x0") arg) };
+pub fn syscall(number: usize, [mut a, mut b]: [usize; 2]) -> [usize; 2] {
+    // SAFETY: the trap handler preserves every register but the results.
+    unsafe { asm!("svc #0", in("x8") number, inout("x0") a, inout("x1") b) };
+    [a, b]
+}
+
+/// # Safety
+/// `frame` must be the saved context of a task inside `syscall`.
+pub unsafe fn set_result(frame: *mut Frame, [a, b]: [usize; 2]) {
+    (*frame).x[0] = a;
+    (*frame).x[1] = b;
 }
 
 /// Mask interrupts for good; used when panicking.

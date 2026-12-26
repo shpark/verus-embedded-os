@@ -3,7 +3,8 @@
 //! - `Frame`: a saved context, opaque to the rest of the firmware
 //! - `unsafe fn init_frame(stack_top, entry) -> *mut Frame`: a new task's context
 //! - `unsafe fn start(first) -> !`: install the trap vector, start the tick, run `first`
-//! - `fn syscall(number, arg)`: enter the kernel from a task
+//! - `fn syscall(number, args) -> [usize; 2]`: enter the kernel from a task
+//! - `unsafe fn set_result(frame, result)`: what `syscall` returns in that task
 //! - `fn wait_for_interrupt()`: used by the idle task
 //! - `fn mask_interrupts()`: used when panicking
 //! - boot code that masks interrupts, sets up memory, and calls `kmain`

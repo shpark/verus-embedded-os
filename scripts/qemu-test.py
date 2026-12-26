@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,14 +26,15 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SUITE = REPO_ROOT / "tests" / "qemu" / "scenarios.json"
 DEFAULT_RUNNER = REPO_ROOT / "scripts" / "run-qemu.sh"
-DEFAULT_ELF = (
-    REPO_ROOT / "target" / "riscv32imac-unknown-none-elf" / "debug" / "firmware"
+DEFAULT_ELF_DIR = (
+    REPO_ROOT / "target" / "riscv32imac-unknown-none-elf" / "debug"
 )
 
 
 @dataclass
 class Scenario:
     name: str
+    image: str = "m1"
     description: str = ""
     enabled_by_default: bool = True
     expected_exit: int = 0
@@ -47,6 +49,7 @@ class Scenario:
     def from_dict(cls, data: dict[str, Any]) -> "Scenario":
         return cls(
             name=data["name"],
+            image=data.get("image", "m1"),
             description=data.get("description", ""),
             enabled_by_default=bool(data.get("enabled_by_default", True)),
             expected_exit=int(data.get("expected_exit", 0)),
@@ -259,7 +262,8 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="QEMU test runner for verus-kernel")
     parser.add_argument("--suite", type=Path, default=DEFAULT_SUITE)
     parser.add_argument("--runner", type=Path, default=DEFAULT_RUNNER)
-    parser.add_argument("--elf", type=Path, default=DEFAULT_ELF)
+    parser.add_argument("--elf-dir", type=Path, default=DEFAULT_ELF_DIR, help="Directory with one ELF per image")
+    parser.add_argument("--elf", type=Path, help="Run this ELF for every selected scenario")
     parser.add_argument("--scenario", action="append", dest="scenarios")
     parser.add_argument("--timeout", type=int, default=None)
     parser.add_argument("--list", action="store_true", help="List available scenarios")
@@ -290,15 +294,20 @@ def main(argv: list[str]) -> int:
         print("error: no scenarios selected", file=sys.stderr)
         return 2
 
-    if not args.elf.is_file():
-        print(f"error: firmware ELF not found: {args.elf}", file=sys.stderr)
-        return 2
+    elfs = [args.elf or args.elf_dir / sc.image for sc in selected]
+    for elf in elfs:
+        if not elf.is_file():
+            print(f"error: firmware ELF not found: {elf}", file=sys.stderr)
+            return 2
+
+    # Mostly waiting for guest time, so a few at once are cheap.
+    with ThreadPoolExecutor(4) as pool:
+        results = list(
+            pool.map(lambda j: run_scenario(j[0], j[1], args.runner, args.timeout), zip(selected, elfs))
+        )
 
     failed = 0
-    for sc in selected:
-        ok, elapsed, exit_code, output, failures = run_scenario(
-            sc, args.elf, args.runner, args.timeout
-        )
+    for sc, (ok, elapsed, exit_code, output, failures) in zip(selected, results):
         tag = "PASS" if ok else "FAIL"
         print(f"[{tag}] {sc.name} ({elapsed:.2f}s, exit={exit_code})")
         if not ok:

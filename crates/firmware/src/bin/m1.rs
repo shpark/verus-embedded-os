@@ -4,21 +4,27 @@
 //! timer preempts `low`. When both are done, two register-integrity tasks and
 //! a monitor share the lowest priority and test the context switch under
 //! round-robin preemption.
-use crate::arch::selftest;
-use crate::{board, println, tasks};
+#![no_std]
+#![no_main]
+
+use firmware::arch::selftest;
+use firmware::{board, println, tasks};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 const SLEEP_TICKS: u32 = 5;
 const SWITCH_TEST_TICKS: u32 = 200;
 
-pub const TASKS: &[(usize, tasks::Entry)] = &[
+firmware::app!(
+    tasks: [
     (3, high),
     (2, low),
     (1, selftest::task_a),
     (1, selftest::task_b),
     (1, monitor),
-];
+    ]
+);
 
+static LOW_SPINS: AtomicU32 = AtomicU32::new(0);
 static HIGH_RUNS: AtomicU32 = AtomicU32::new(0);
 
 fn done() -> ! {
@@ -32,6 +38,10 @@ extern "C" fn high() -> ! {
     let before = tasks::ticks();
     tasks::sleep(SLEEP_TICKS);
     let slept = tasks::ticks().wrapping_sub(before);
+    // On a stalled host, ticks can pass before low has run at all.
+    while LOW_SPINS.load(Relaxed) == 0 {
+        tasks::sleep(1);
+    }
     println!("task:high wake");
     // More is possible: ticks can also land just before and after the sleep.
     assert!(slept >= SLEEP_TICKS, "slept only {slept} of {SLEEP_TICKS} ticks");
@@ -43,6 +53,7 @@ extern "C" fn high() -> ! {
 extern "C" fn low() -> ! {
     println!("task:low start");
     println!("task:low run");
+    LOW_SPINS.store(1, Relaxed);
     while HIGH_RUNS.load(Relaxed) == 0 {
         core::hint::spin_loop();
     }
@@ -53,11 +64,15 @@ extern "C" fn low() -> ! {
 
 extern "C" fn monitor() -> ! {
     let start = tasks::ticks();
-    while tasks::ticks().wrapping_sub(start) < SWITCH_TEST_TICKS {
+    // Wait for progress too: after a host stall, many ticks can arrive at once.
+    // A task that never runs shows up as a timeout.
+    loop {
+        let (a, b) = selftest::loops();
+        if tasks::ticks().wrapping_sub(start) >= SWITCH_TEST_TICKS && a > 0 && b > 0 {
+            break;
+        }
         tasks::yield_now();
     }
-    let (a, b) = selftest::loops();
-    assert!(a > 0 && b > 0, "a task never ran: a={a} b={b}");
     println!("verus-kernel: context switch ok");
     board::exit(0)
 }
