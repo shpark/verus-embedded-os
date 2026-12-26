@@ -25,9 +25,12 @@ pub fn putc(b: u8) -> bool {
 pub mod uart {
     const DR: *const u32 = 0x0900_0000 as *const u32;
     const FR: *const u32 = 0x0900_0018 as *const u32;
+    const LCR_H: *mut u32 = 0x0900_002C as *mut u32;
     const CR: *mut u32 = 0x0900_0030 as *mut u32;
     const IMSC: *mut u32 = 0x0900_0038 as *mut u32;
     const FR_RXFE: u32 = 1 << 4;
+    /// 8 bits, no parity. Without the FIFO, every byte interrupts at once.
+    const LCR_H_8N1_NO_FIFO: u32 = 0b11 << 5;
     const CR_UARTEN_TXE_RXE: u32 = 1 | 1 << 8 | 1 << 9;
     const IMSC_RXIM: u32 = 1 << 4;
     /// SPI 1.
@@ -37,6 +40,7 @@ pub mod uart {
     pub fn listen() {
         // SAFETY: fixed, always-mapped UART registers.
         unsafe {
+            LCR_H.write_volatile(LCR_H_8N1_NO_FIFO);
             CR.write_volatile(CR_UARTEN_TXE_RXE);
             IMSC.write_volatile(IMSC_RXIM);
         }

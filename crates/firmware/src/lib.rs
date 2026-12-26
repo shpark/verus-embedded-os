@@ -17,7 +17,7 @@ pub struct App {
     pub tasks: &'static [(usize, tasks::Entry)],
     /// (semaphore index, initial units)
     pub semaphores: &'static [(usize, u32)],
-    /// (interrupt line, handler)
+    /// (interrupt line, handler), at most one per line
     pub interrupts: &'static [(usize, tasks::Handler)],
 }
 

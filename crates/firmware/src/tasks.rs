@@ -179,9 +179,9 @@ pub unsafe fn kernel_entry(frame: *mut Frame, why: Entered) -> *mut Frame {
         Entered::Interrupt(line) => {
             // Of the running task, and unchanged if the handler wakes nobody.
             let mut interrupt = Interrupt { kernel, next: TaskId { index: table.current } };
-            for (_, handler) in table.interrupts.iter().filter(|(l, _)| *l == line) {
-                handler(&mut interrupt);
-            }
+            // Without a handler, the device would interrupt again at once, forever.
+            let handler = table.interrupts.iter().find(|(l, _)| *l == line);
+            handler.unwrap_or_else(|| panic!("no handler for interrupt {line}")).1(&mut interrupt);
             interrupt.next
         }
         Entered::Syscall { number, args: [a, b, limit] } => {

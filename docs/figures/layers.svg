@@ -1,4 +1,4 @@
-<svg width="737" height="291" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -8 737 291" role="img" aria-labelledby="layers-t layers-d" xmlns="http://www.w3.org/2000/svg">
+<svg width="745" height="291" style="color:#000;--figure-bg:#fff" class="dia" viewBox="-8 -8 745 291" role="img" aria-labelledby="layers-t layers-d" xmlns="http://www.w3.org/2000/svg">
 <title id="layers-t">Layers of the kernel</title>
 <desc id="layers-d">From top to bottom: application tasks; the task API and system calls; the verified kernel core with scheduler, semaphores, mutexes and queues; the architecture layer for RISC-V, arm64 and Armv8-M; the board layer. System calls go from the API through the architecture layer into tasks.rs, which calls the core.</desc>
 <style>
@@ -24,7 +24,7 @@
 .dia rect:is(.blue, .orange, .red) { fill: var(--hue); fill-opacity: .28; }
 .dia .dot:is(.blue, .orange, .red) { fill: var(--hue); stroke: none; }
 </style>
-<rect x="-8" y="-8" width="737" height="291" fill="#fff"/>
+<rect x="-8" y="-8" width="745" height="291" fill="#fff"/>
 <rect class="wave" x="0" y="0" width="440" height="46"/>
 <text class="name" x="14" y="19" text-anchor="start">Tasks</text>
 <text x="14" y="37" text-anchor="start">src/bin: m1, ipc, mutex, timeout, interrupt, stress</text>
@@ -48,8 +48,8 @@
 <path class="dot" d="M220 198 L223.8 207 L216.2 207 Z"/>
 <rect class="bar" x="530" y="64" width="190" height="70"/>
 <text class="name" x="625" y="84" text-anchor="middle">Kernel core</text>
-<text x="625" y="103" text-anchor="middle">kernel.rs, sched.rs,</text>
-<text x="625" y="121" text-anchor="middle">ring.rs</text>
+<text x="625" y="103" text-anchor="middle">spec.rs, theorems.rs,</text>
+<text x="625" y="121" text-anchor="middle">kernel.rs, sched.rs, ring.rs</text>
 <path class="wave" fill="none" d="M 446 99 L 524 99"/>
 <path class="dot" d="M530 99 L521 102.8 L521 95.2 Z"/>
 <path class="dot" d="M440 99 L449 95.2 L449 102.8 Z"/>

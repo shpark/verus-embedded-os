@@ -71,25 +71,42 @@ Illustrative times, in the order of the test `src/bin/mutex.rs`.
 
 ![What the proof says](figures/refinement.svg)
 
-`State` in `kernel.rs` is the abstract kernel state, and `next` says which states
-may follow on an event. `Kernel::step` is proven to refine `next`, for every state
+`State` in `spec.rs` is the abstract kernel state, and `next` says which state
+follows on an event. `Kernel::step` is proven to refine `next`, for every state
 and event, on 32-bit and 64-bit targets. It cannot panic, overflow or index out of
-bounds, and it terminates. About the abstract states, these are proven:
+bounds, and it terminates. The functions that set the system up have exact
+contracts too, so the first state is the configured one. Then `theorems.rs`
+derives from `next` alone:
 
 | Property | Where |
 |---|---|
 | The running task is ready, and no ready task outranks it | `sched::chosen_is_ready_and_highest` |
 | The idle task runs only when no other task is ready | `sched::idle_runs_last` |
-| A sleep ends on exactly the requested tick | `kernel::sleep_is_exact` |
-| A wait with a limit ends on exactly the requested tick, or with success before | `kernel::timeout_is_exact` |
-| A call that times out has no effect on any object | `kernel::timeout_has_no_effect` |
-| An interrupt handler's event does not disturb the interrupted task | `kernel::interrupt_is_transparent` |
-| No task waits for something that is available | `kernel::no_lost_wakeup` |
-| While a mutex holder is ready, nothing less urgent than any of its waiters runs | `kernel::no_priority_inversion` |
-| A boost ends with its cause | `kernel::no_stale_boost` |
+| Tasks of equal priority take turns: none gets ahead of one that is waiting | `no_overtaking` |
+| A sleep of `n` ticks ends on exactly the `n`th tick | `sleep_lasts_n_ticks` |
+| A wait with a limit ends on exactly the `n`th tick, or with success before | `wait_lasts_at_most_n_ticks` |
+| A call that fails or times out has no effect on any object | `failed_call_has_no_effect`, `timeout_has_no_effect` |
+| A lock that succeeds gives the caller the mutex, until it unlocks | `lock_outcome`, `lock_wait_outcome`, `mutual_exclusion` |
+| Messages leave a queue in the order they entered; none is lost or duplicated | `messages_are_conserved` |
+| No semaphore unit is lost or made up | `units_are_conserved` |
+| The result of a call does not change before the task sees it | `result_is_stable` |
+| An interrupt handler's event does not disturb the interrupted task | `interrupt_is_transparent` |
+| No task waits for something that is available | `no_lost_wakeup` |
+| While a mutex holder is ready, nothing less urgent than any of its waiters runs | `no_priority_inversion` |
+| A boost ends with its cause | `no_stale_boost` |
+| An event has exactly one outcome | `next_is_deterministic` |
 
-That messages keep their order and that no semaphore unit is lost can be read off
-`signal`, `post_message`, `sem_take`, `send` and `receive` directly.
+Three of these are about whole executions of any length: `sleep_lasts_n_ticks`,
+`wait_lasts_at_most_n_ticks` and `mutual_exclusion`. The others are about one state
+or step. A task that waits for room enters its message when it stops waiting, so
+waiting senders go by priority and not by the time of their call.
+
+The method is refinement of an abstract state machine, with an inductive invariant.
+Inside the kernel nothing runs concurrently, so no separation logic is needed. It
+would be for more cores, or to verify the trap handlers and stacks.
 
 `scripts/mutants.py` plants bugs in the kernel, one at a time, and checks that
-the proofs reject each one. [TRUSTED.md](TRUSTED.md) lists what the proofs do not cover.
+the proofs reject each one. Some weaken the specification instead: since an event
+has exactly one outcome, a clause that goes missing is noticed. The practice of
+checking specifications this hard, and several of the theorems, were prompted by
+the [verification of xv6](https://arxiv.org/abs/2609.04043). [TRUSTED.md](TRUSTED.md) lists what the proofs do not cover.

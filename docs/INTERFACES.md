@@ -44,6 +44,9 @@ size of `usize`; the proofs then hold for 32-bit and 64-bit targets.
 
 ## Kernel (`kernel_core::kernel`)
 
+`spec.rs` says what the kernel does, `kernel.rs` implements it, and `theorems.rs`
+derives properties from the specification alone.
+
     Kernel::new()                    only the idle task
     init_semaphore(index, units)     before start
     add_task(priority)               before start
@@ -61,4 +64,6 @@ block carry a `Limit`: `None`, or a number of ticks. See [DESIGN.md](DESIGN.md) 
 - One branch and git worktree per agent; `main` only receives reviewed work.
 - `scripts/check.sh` must pass before merging. After changing `kernel-core`, run
   `scripts/mutants.py` too, and add a mutant for each new property.
+- A change to `spec.rs` or to the statement of a theorem says why in its commit message.
+- Compare changes in `arch` and `board` with the manuals: passing in QEMU is not enough.
 - An agent that did not write the change reviews it, looking for weak specs and new trusted code.

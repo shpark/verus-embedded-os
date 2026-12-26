@@ -6,4 +6,7 @@
 pub mod kernel;
 pub mod ring;
 pub mod sched;
+pub mod spec;
+#[cfg(verus_keep_ghost)]
+pub mod theorems;
 pub mod types;

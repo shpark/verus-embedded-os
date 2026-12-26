@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 . scripts/env.sh
 
 escapes() {
-    if grep -rnE '\b(assume|admit)[[:space:]]*\(|external_body|external_fn_specification|assume_specification|verifier::external|verifier\(external|exec_allows_no_decreases_clause' crates/kernel-core/src; then
+    if grep -rnE '\b(assume|admit)[[:space:]]*\(|\baxiom\b|external_body|external_fn_specification|assume_specification|verifier::external|verifier\(external|exec_allows_no_decreases_clause' crates/kernel-core/src; then
         echo "FAIL: kernel-core must not contain proof escapes"; return 1
     fi
 }
@@ -16,7 +16,15 @@ verify() {
     # Force a rerun: a cached build prints no verification result.
     touch crates/kernel-core/src/lib.rs
     local out
-    out=$(CARGO_TARGET_DIR=target/verus cargo verus verify -p kernel-core --locked -- --no-cheating 2>&1) || { echo "$out"; return 1; }
+    out=$(CARGO_TARGET_DIR=target/verus cargo verus verify -p kernel-core --locked 2>&1) || { echo "$out"; return 1; }
+    grep 'verification results' <<<"$out" || { echo "$out"; echo "FAIL: nothing was verified"; return 1; }
+}
+
+# The verifier's own ban on proof escapes. It cannot be applied to vstd, so it is a run of its own.
+strict() {
+    touch crates/kernel-core/src/lib.rs
+    local out
+    out=$(CARGO_TARGET_DIR=target/verus-strict cargo verus focus -p kernel-core --locked -- --no-cheating 2>&1) || { echo "$out"; return 1; }
     grep 'verification results' <<<"$out" || { echo "$out"; echo "FAIL: nothing was verified"; return 1; }
 }
 
@@ -43,7 +51,7 @@ firmware() {
 harness() { scripts/qemu-test.py --self-test; }
 
 logs=$(mktemp -d); trap 'rm -rf "$logs"' EXIT
-steps=(escapes harness verify firmware); pids=()
+steps=(escapes harness verify strict firmware); pids=()
 for s in "${steps[@]}"; do "$s" >"$logs/$s" 2>&1 & pids+=($!); done
 rc=0
 for i in "${!steps[@]}"; do

@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -133,25 +134,38 @@ def run_scenario(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         env=env,
+        start_new_session=True,  # so that the watchdog reaches QEMU too
     )
+    expired = threading.Event()
+
+    def give_up() -> None:
+        expired.set()
+        os.killpg(proc.pid, signal.SIGKILL)
+
     # Safety net slightly above QEMU_TIMEOUT in case the runner hangs.
-    watchdog = threading.Timer(timeout + 5, proc.kill)
+    watchdog = threading.Timer(timeout + 5, give_up)
     watchdog.start()
     raw, seen, todo = b"", 0, list(scenario.dialogue)
-    while chunk := os.read(proc.stdout.fileno(), 65536):
-        raw += chunk
-        while todo and (m := re.search(todo[0][0].encode(), raw[seen:])):
-            seen += m.end()
+    try:
+        while chunk := os.read(proc.stdout.fileno(), 65536):
+            raw += chunk
+            while todo and (m := re.search(todo[0][0].encode(), raw[seen:])):
+                seen += m.end()
+                try:
+                    proc.stdin.write(todo.pop(0)[1].encode())
+                    proc.stdin.flush()
+                except BrokenPipeError:
+                    todo.clear()  # the guest is gone; the checks below say why
+        exit_code = proc.wait()
+    finally:
+        watchdog.cancel()
+        proc.stdout.close()
+        if proc.stdin:
             try:
-                os.write(proc.stdin.fileno(), todo.pop(0)[1].encode())
+                proc.stdin.close()
             except BrokenPipeError:
-                todo.clear()  # the guest is gone; the checks below say why
-    exit_code = proc.wait()
-    watchdog.cancel()
-    proc.stdout.close()
-    if proc.stdin:
-        proc.stdin.close()
-    if exit_code < 0:
+                pass
+    if expired.is_set():
         exit_code = 124
     output = raw.decode("utf-8", errors="replace")
     elapsed = time.monotonic() - start
@@ -261,7 +275,12 @@ def run_self_test() -> int:
             ordered_patterns=["got a", "got b"],
         )
         talk = "echo ready; read x; echo got $x; read -t 0.2 y && echo got $y"
-        jobs = [(preempt, *case) for case in cases] + [
+        hang = Scenario(name="self-hang", timeout=-4)
+        crash = Scenario(name="self-crash")
+        jobs = [
+            (hang, "hung child of the runner is killed", "sleep 60 & wait", False, "timed out"),
+            (crash, "crash is not a timeout", "kill -SEGV $$", False, "exit code mismatch"),
+            *((preempt, *case) for case in cases),
             (echo, "dialogue is sent on cue", talk, True, ""),
             (echo, "missing cue sends nothing", talk.replace("got $x", "lost"), False, "'got a'"),
         ]

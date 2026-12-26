@@ -250,6 +250,7 @@ impl Sched {
             k.dispatched(),
             k.view().prio == seq![0int],
             k.view().sleep == seq![0int],
+            k.view().queue == seq![0int],
             k.view().current == IDLE,
     {
         let k = Sched {
@@ -265,6 +266,7 @@ impl Sched {
             assert(k.view().queue[0] == 0);
             assert(k.view().prio =~= seq![0int]);
             assert(k.view().sleep =~= seq![0int]);
+            assert(k.view().queue =~= seq![0int]);
         }
         k
     }

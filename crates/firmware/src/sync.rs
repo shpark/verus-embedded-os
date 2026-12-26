@@ -84,7 +84,8 @@ pub struct Mutex<T> {
     data: UnsafeCell<T>,
 }
 
-// SAFETY: the kernel lets at most one task hold the mutex.
+// SAFETY: at most one task at a time holds the mutex: `kernel_core::theorems`
+// proves `lock_outcome`, `lock_wait_outcome` and `mutual_exclusion`.
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {

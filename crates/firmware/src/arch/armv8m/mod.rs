@@ -45,19 +45,9 @@ global_asm!(
     .type svc_entry, %function
     .thumb_func
 svc_entry:
-    tst lr, #4                  @ from a task (PSP)?
-    beq 1f
+    tst lr, #4                  @ not from a task: priorities are broken
+    beq.w fault_entry
     ENTER 0
-1:  ldr r2, =0xE000ED1C         @ from start(): give SVCall the kernel's priority,
-    ldr r3, [r2]                @ then let the interrupts of that priority pend
-    orr r3, r3, #{priority} << 24
-    str r3, [r2]
-    dsb
-    movs r3, #0
-    msr basepri, r3
-    ldr r0, [sp]                @ the first frame, stacked as r0
-    ldr r1, =__stack_top
-    mov sp, r1
 resume:                         @ r0 = frame of the task to run
     ldmia r0!, {{r3-r11, lr}}
     msr psplim, r3              @ before PSP, which must never be below it
@@ -68,7 +58,7 @@ resume:                         @ r0 = frame of the task to run
     .type systick_entry, %function
     .thumb_func
 systick_entry:
-    tst lr, #4                  @ not from a task: priorities are broken
+    tst lr, #4
     beq.w fault_entry
     ENTER 1
 
@@ -80,8 +70,7 @@ irq_entry:
     beq.w fault_entry
     ENTER 2
     .ltorg
-"#,
-    priority = const KERNEL_PRIORITY,
+"#
 );
 
 /// Return to Secure Thread mode on PSP, with a basic (no FP) stack frame.
@@ -90,13 +79,13 @@ const EXC_RETURN_THREAD_PSP: u32 = 0xffff_fffd;
 /// the canary of `tasks` lies at the very bottom.
 const STACK_RESERVE: u32 = 64;
 const XPSR_THUMB: u32 = 1 << 24;
+/// Thread mode uses PSP.
+const CONTROL_SPSEL: u32 = 1 << 1;
 
 const SHPR2: *mut u32 = 0xE000_ED1C as *mut u32;
 const SHPR3: *mut u32 = 0xE000_ED20 as *mut u32;
 /// The lowest priority on every implementation, for all kernel entries.
 const KERNEL_PRIORITY: u32 = 0xff;
-/// As BASEPRI, masks `KERNEL_PRIORITY`.
-const MASK_KERNEL_PRIORITY: u32 = 0x80;
 
 /// Build the first frame of a task at the top of its stack.
 ///
@@ -121,16 +110,29 @@ pub unsafe fn init_frame(stack_bottom: *mut u8, stack_top: *mut u8, entry: exter
 /// Start the tick and enter the first task. The vector table is already live.
 ///
 /// # Safety
-/// Call once, before any interrupt source is enabled, and with a frame from
-/// `init_frame`.
+/// Call once, with interrupts masked, and with a frame from `init_frame`.
 pub unsafe fn start(first: *mut Frame) -> ! {
-    // Until `svc_entry` has the first frame, only SVCall may come: it is above
-    // BASEPRI, and everything else that is enabled is below.
-    SHPR2.write_volatile(SHPR2.read_volatile() & !(KERNEL_PRIORITY << 24));
+    SHPR2.write_volatile(SHPR2.read_volatile() | KERNEL_PRIORITY << 24);
     SHPR3.write_volatile(SHPR3.read_volatile() | KERNEL_PRIORITY << 24);
     timer::start();
-    asm!("msr basepri, {}", "dsb", "isb", "cpsie i", "svc #0",
-        in(reg) MASK_KERNEL_PRIORITY, in("r0") first, options(noreturn))
+    // Become the first task: Thread mode on its empty PSP. MSP is then free for
+    // the kernel. From `cpsie` on, interrupts find a task running, as always.
+    asm!(
+        "msr psp, {top}",
+        "msr psplim, {limit}",
+        "msr control, {spsel}",
+        "isb",
+        "ldr {top}, =__stack_top",
+        "msr msp, {top}",
+        "dsb",
+        "cpsie i",
+        "bx {entry}",
+        top = in(reg) first.add(1),
+        limit = in(reg) (*first).psplim,
+        spsel = in(reg) CONTROL_SPSEL,
+        entry = in(reg) (*first).pc | 1,
+        options(noreturn)
+    )
 }
 
 const CFSR_STKOF: u32 = 1 << 20;

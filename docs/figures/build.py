@@ -37,8 +37,8 @@ def _(f):
     y = h + gap
     f.rect(w + 90, y - 12, 190, 70, "bar")
     f.text(w + 185, y + 8, "Kernel core", "middle", "name")
-    f.text(w + 185, y + 27, "kernel.rs, sched.rs,")
-    f.text(w + 185, y + 45, "ring.rs")
+    f.text(w + 185, y + 27, "spec.rs, theorems.rs,")
+    f.text(w + 185, y + 45, "kernel.rs, sched.rs, ring.rs")
     f.line((w, y + h / 2), (w + 90, y + h / 2), arrow="both")
     f.text(w + 45, y + h / 2 - 9, "step")
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check that the proofs have teeth: plant one bug at a time in a copy of
-kernel-core and require that verification fails.
+kernel-core and require that verification fails. The `spec-` ones weaken the
+specification instead, which only the theorems about it can notice.
 
 Usage: scripts/mutants.py [NAME...]     (default: all; needs `. scripts/env.sh`)
 """
@@ -42,6 +43,11 @@ MUTANTS = {
     "signal-lost": ("kernel.rs", "                self.semaphores[i] = self.semaphores[i] + 1;\n", ""),
     "signal-overflow": ("kernel.rs", "i < MAX_SEMAPHORES && self.semaphores[i] < u32::MAX", "i < MAX_SEMAPHORES"),
     "interrupt-changes-result": ("kernel.rs", "            Event::Signal(i) => {\n                self.signal(i);\n", "            Event::Signal(i) => {\n                self.sem_give(i);\n"),
+    "start-clears-units": ("kernel.rs", "        let t = self.sched.dispatch();\n        proof {\n            self.lemma_only_dispatched(pre);", "        let t = self.sched.dispatch();\n        self.semaphores[0] = 0;\n        proof {\n            self.lemma_only_dispatched(pre);"),
+    "add-task-adds-units": ("kernel.rs", "                self.base[t] = priority.level;\n", "                self.base[t] = priority.level;\n                self.semaphores[0] = 1;\n"),
+    "spec-any-waiter": ("spec.rs", '                &&& j < k ==> self.sched.prio[self.blocked[j]] < self.sched.prio[self.blocked[k]]\n', ""),
+    "spec-any-equal-task": ("sched.rs", "            &&& forall|j: int| 0 <= j < k ==> prio[#[trigger] q[j]] < prio[t]\n", ""),
+    "spec-any-boost": ("spec.rs", "    &&& forall|t: int| 0 <= t < prio.len() ==> #[trigger] justified(s, prio, t)\n", ""),
     "idle-blocks": ("kernel.rs", "if i >= MAX_SEMAPHORES || self.sched.current() == IDLE {\n            self.finish(Status::Refused);\n        } else if", "if i >= MAX_SEMAPHORES {\n            self.finish(Status::Refused);\n        } else if"),
 }
 

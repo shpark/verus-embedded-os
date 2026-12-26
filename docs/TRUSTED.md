@@ -9,14 +9,23 @@ The proofs assume these are correct:
   through its own methods and no two kernel entries overlap
 - Interrupt handlers, which are part of the application but run inside the kernel. A
   handler that does not serve its device, or runs for long, stops everything else
-- The specification itself: `kernel::next` and `State::wf` must say what we want
-- The hardware (QEMU `virt`) and the linker script
+- The specification itself must say what we want: `spec.rs`, `sched::State` with its
+  helpers above it, the statements in `theorems.rs`, and the contracts of the public
+  methods of `Kernel`. Read these to judge the proof
+- The linker scripts and the hardware, which so far is only QEMU. The ports rely on:
+  - RISC-V `virt`: UART usable without setup, 10 MHz timer clock
+  - arm64 `virt`: entry at EL1 with the MMU off, UART usable without setup for output.
+    With the MMU off, memory has Device type, where atomic read-modify-write
+    instructions need not work on real cores
+  - `mps2-an505`: Secure state, 20 MHz system clock
 
 `kernel-core` contains no `assume`, `admit` or `external_body`. `scripts/check.sh`
-rejects these with a text search, which is a guard and not a proof.
+rejects these, both by a text search and with the verifier's `--no-cheating`. It runs
+the firmware tests on debug and release builds.
 
 Not covered:
 
+- Starvation. A task runs only when no more urgent task is ready.
 - Timing. Nothing is proven about how long a kernel entry takes, or how long a
   task waits for a mutex.
 - Isolation. All tasks run privileged and can corrupt the kernel.
