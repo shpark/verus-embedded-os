@@ -1,0 +1,6 @@
+# Must match the toolchain required by the pinned Verus (scripts/env.sh).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["riscv32imac-unknown-none-elf"]
