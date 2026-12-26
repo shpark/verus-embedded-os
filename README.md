@@ -83,6 +83,7 @@ The programs in `crates/firmware/src/bin` are complete examples.
 - [docs/DESIGN.md](docs/DESIGN.md): how it works and what is proven
 - [docs/TRUSTED.md](docs/TRUSTED.md): what the proofs do not cover
 - [docs/INTERFACES.md](docs/INTERFACES.md): layers, targets and workflow
+- [docs/ROADMAP.md](docs/ROADMAP.md): which hardware to use next
 
 ## Licence
 
