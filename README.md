@@ -20,12 +20,19 @@ enforce it on RISC-V and Armv8-M. Boot, drivers and the rest of the trap handler
 not proven. This is a
 research project and not ready for products.
 
+![Terminal recording: on the Pico 2, blinky prints on and off in turn, every half second](docs/figures/blinky.gif)
+
+[blinky](crates/firmware/src/bin/blinky.rs) on a real Pico 2 ([asciicast](docs/figures/blinky.cast)).
+It switches the LED of the board and prints a line, every half second, forever; the recording
+stops after ten seconds. To run it, see [Blinky](tests/qemu/README.md#blinky).
+
 ![Terminal recording: on the Pico 2, five tasks that access memory of the kernel or of another task are each stopped with a FAULT line, and isolation passes; then the mutex program passes](docs/figures/pico2.gif)
 
-A recording from a real Pico 2 ([asciicast](docs/figures/pico2.cast)). On the Arm cores, five
-tasks try to reach memory that is not theirs, and each is stopped. On the RISC-V cores of the
-same chip, a task gets a mutex through a chain of two, before a task of middle priority runs.
-To repeat it, see [On a board](tests/qemu/README.md#on-a-board).
+Two tests on the same board ([asciicast](docs/figures/pico2.cast)); unlike an application, a
+test shuts the kernel down when it is done. On the Arm cores, five tasks try to reach memory
+that is not theirs, and each is stopped. On the RISC-V cores of the same chip, a task gets a
+mutex through a chain of two, before a task of middle priority runs.
+To repeat them, see [On a board](tests/qemu/README.md#on-a-board).
 
 ## Use
 
