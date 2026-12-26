@@ -39,6 +39,7 @@ Not covered:
   application, use every kernel object, print, and shut the system down. The idle task and
   interrupt handlers are privileged.
 - Overflow of the kernel's own stack, which has no guard.
+- Errors that the memory system reports late, such as SError on arm64. They stop the system.
 - Side channels.
 - Deadlock. A task cannot wait for itself, but tasks that lock mutexes in a
   cycle wait forever.

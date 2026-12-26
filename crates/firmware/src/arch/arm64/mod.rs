@@ -8,7 +8,7 @@
 use crate::board::{irq, timer};
 use crate::tasks::{interrupted, kernel_entry, Entered, Fault};
 use core::arch::asm;
-use kernel_core::context::{PC, SAVE_AREA, STATUS};
+use kernel_core::context::{ARM64_SAVE_AREA, PC, STATUS};
 use kernel_core::memory::{Access, Range};
 
 mod boot;
@@ -20,7 +20,7 @@ pub use encode::{RESTORE, SAVE};
 
 /// Words as `kernel_core::context` defines them.
 #[repr(C, align(16))]
-pub struct Context([usize; SAVE_AREA]);
+pub struct Context([usize; ARM64_SAVE_AREA]);
 
 const SP: usize = 31;
 
@@ -50,7 +50,7 @@ vectors:
     // Save the context of the task, with the save area in sp, then call.
     .macro ENTER handler
 "#,
-    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36],
+    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38],
     r#"
     adrp x0, __stack_top
     add x0, x0, :lo12:__stack_top
@@ -68,7 +68,7 @@ resume:                         // x0 = save area of the task to run
     mov sp, x0
     // RESTORE, with the save area in sp
 "#,
-    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36],
+    [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38],
     r#"
     eret
 
@@ -96,7 +96,7 @@ const SPSR_EL1T: usize = 0b0100;
 /// # Safety
 /// `context` must be writable. `stack` must be unused memory, with 16-byte aligned ends.
 pub unsafe fn init_context(context: *mut Context, stack: Range, entry: extern "C" fn() -> !, privileged: bool) {
-    let mut words = [0; SAVE_AREA];
+    let mut words = [0; ARM64_SAVE_AREA];
     words[SP] = stack.end;
     words[PC] = entry as usize;
     words[STATUS] = if privileged { SPSR_EL1T } else { SPSR_EL0T };

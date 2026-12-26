@@ -23,7 +23,8 @@ step of the verified state machine. Grey: running. Empty box: ready. Illustrativ
 ![Saved context of a task](figures/frames.svg)
 
 Each task has a save area in kernel memory. No port trusts the task's stack pointer.
-Grey: written by the hardware, with the rights of the task, on the task's own stack.
+Grey: written by the hardware, with the rights of the task, on the task's own stack. The
+kernel stops a task whose stack pointer is elsewhere, where others could change this part.
 
 The programs that save and restore a context are lists of instructions in
 `context.rs`. Verus checks them against a small model of the machine: a task goes on

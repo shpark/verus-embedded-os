@@ -11,6 +11,7 @@ const fn system_register(sys: Sys) -> u32 {
         Sys::Sp => 4 << 12 | 1 << 8,     // sp_el0
         Sys::Pc => 4 << 12 | 1 << 5,     // elr_el1
         Sys::Status => 4 << 12,          // spsr_el1
+        Sys::Thread => 3 << 16 | 13 << 12 | 2 << 5, // tpidr_el0
         _ => panic!("no such register"),
     }
 }

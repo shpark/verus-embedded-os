@@ -100,14 +100,14 @@ def _(w):
 
 
 @figure("frames", "Saved context of a task",
-        "RISC-V: a save area of 34 words in kernel memory: x0 to x31, mepc, mstatus. arm64: 34 words: x0 to x30, sp, elr, spsr. "
+        "RISC-V: a save area of 34 words in kernel memory: x0 to x31, mepc, mstatus. arm64: 35 words: x0 to x30, sp, elr, spsr, tpidr. "
         "Armv8-M: 12 words in kernel memory: r4 to r11, psp, exc_return, psplim, control; and 8 words on the task's own stack, written by the hardware: r0 to r3, r12, lr, pc, xpsr.",
         "Each task has a save area in kernel memory. Grey: written by the hardware, with the rights of the task, "
         "on the task's own stack. Lower addresses at the top. Not to scale.")
 def _(f):
     h, w = 40, 150
     cols = [("RISC-V", "34 words", ["x0 (not used)", "x1 to x31", "mepc", "mstatus"]),
-            ("arm64", "34 words", ["x0 to x30", "sp", "elr", "spsr"]),
+            ("arm64", "35 words", ["x0 to x30", "sp", "elr, spsr", "tpidr"]),
             ("Armv8-M", "12 words", ["r4 to r11", "psp", "exc_return", "psplim, control"])]
     for i, (name, size, parts) in enumerate(cols):
         x = i * (w + 30)

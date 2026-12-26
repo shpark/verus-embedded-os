@@ -65,6 +65,31 @@ fn privileged() {
     }
 }
 
+/// Asks the debugger, here QEMU, to end the system. Where there is no such call,
+/// this is a plain breakpoint.
+fn debugger_call() {
+    // SAFETY: none. The CPU or the kernel must stop this.
+    unsafe {
+        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
+        asm!("ebreak");
+        #[cfg(target_arch = "aarch64")]
+        asm!("hlt #0xf000", inout("x0") 0x18 => _, in("x1") 0x20026);
+        #[cfg(target_arch = "arm")]
+        asm!("bkpt #0xab", inout("r0") 0x18 => _, in("r1") 0x20026);
+    }
+}
+
+/// Wait for an interrupt, or on Armv8-M, leave Secure state.
+fn change_state() {
+    // SAFETY: none. The CPU or the kernel must stop this.
+    unsafe {
+        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64", target_arch = "aarch64"))]
+        asm!("wfi");
+        #[cfg(target_arch = "arm")]
+        asm!(".inst.n 0x4704", in("r0") &raw const __text_start as usize); // bxns r0
+    }
+}
+
 fn unknown_call() {
     // SAFETY: the kernel must check the number.
     unsafe {
@@ -86,7 +111,7 @@ static mut DATA: [u32; 4] = [if cfg!(target_arch = "aarch64") {
     0x0000_8067
 }; 4];
 
-const ATTACKS: [(&str, fn()); 12] = [
+const ATTACKS: [(&str, fn()); 14] = [
     ("read kernel", || read(&raw const __kernel_start as usize)),
     ("write kernel", || write(&raw const __kernel_start as usize)),
     ("write kernel stack", || write(&raw const __stack_top as usize - 64)),
@@ -99,6 +124,8 @@ const ATTACKS: [(&str, fn()); 12] = [
     ("privileged instruction", privileged),
     ("panic", || panic!("on purpose")),
     ("unknown system call", unknown_call),
+    ("debugger call", debugger_call),
+    ("change of state", change_state),
 ];
 
 fn attack(index: usize) {

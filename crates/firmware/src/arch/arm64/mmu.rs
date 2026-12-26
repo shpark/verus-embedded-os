@@ -79,6 +79,7 @@ pub unsafe fn enable(image: Range, regions: &[(Range, Access); 4]) {
         "dsb sy",
         "isb",
         "msr cntkctl_el1, xzr", // no timer registers for EL0
+        "msr cpacr_el1, xzr",   // no FP/SIMD, whose registers are not saved
         "msr sctlr_el1, {sctlr}",
         "isb",
         mair = in(reg) MAIR,

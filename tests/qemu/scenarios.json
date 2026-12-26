@@ -283,7 +283,26 @@
       "PANIC: .*",
       "isolation: unknown system call\n",
       "FAULT: task \\d stopped",
+      "isolation: debugger call\n",
+      "FAULT: task \\d stopped",
+      "isolation: change of state\n",
+      "FAULT: task \\d stopped",
       "isolation: pass"
+    ]
+  },
+  {
+    "name": "shared-stack",
+    "image": "shared_stack",
+    "description": "A stack in shared memory harms neither the kernel nor other tasks, and lets no task control another.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "PANIC"
+    ],
+    "ordered_patterns": [
+      "shared-stack: start",
+      "shared-stack: others go on"
     ]
   }
 ]

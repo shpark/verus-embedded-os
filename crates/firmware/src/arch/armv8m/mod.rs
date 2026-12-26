@@ -50,10 +50,12 @@ trap_asm!(
     .type trap_entry, %function
     .thumb_func
 trap_entry:
-    tst lr, #4                  @ not from a task: a fault in the kernel
+    tst lr, #8                  @ not from Thread mode: a fault in the kernel
     beq.w fault_entry
     ldr r0, =CURRENT            @ r0 to r3 are saved by hardware, so they are free
     ldr r0, [r0]
+    cmp r0, #0                  @ no task yet: a fault while booting
+    beq.w fault_entry
     @ SAVE, with the save area in r0
 "#,
     [0 1 2 3 4 5 6 7 8 9 10],
@@ -154,13 +156,14 @@ pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
     SHPR2.write_volatile(SHPR2.read_volatile() | KERNEL_PRIORITY << 24);
     SHPR3.write_volatile(SHPR3.read_volatile() | KERNEL_PRIORITY << 24);
     timer::start();
-    CURRENT = first;
     let words = &(*first).0;
     let frame = words[V8M_SP] as *const Frame;
+    CURRENT = first;
     // Become the first task: Thread mode on its empty PSP. MSP is then free for
     // the kernel. From `cpsie` on, interrupts find a task running, as always.
     // Privilege goes last, because `cpsie` needs it. An interrupt in between
-    // takes it away as well, and then the second write has no effect.
+    // takes it away as well, since it restores CONTROL from the save area, where
+    // nothing ever writes it. Then the second write has no effect.
     asm!(
         "msr psplim, {limit}",
         "msr psp, {top}",
@@ -172,7 +175,12 @@ pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
         "cpsie i",
         "msr control, {control}",
         "isb",
-        "bx {entry}",
+        "mov lr, {entry}",
+        "movs r0, #0", // no kernel address for the task to see
+        ".irp r, 1,2,3,4,5,6,7,8,9,10,11,12",
+        "mov r\\r, r0",
+        ".endr",
+        "bx lr",
         limit = in(reg) words[V8M_SP_LIMIT],
         top = in(reg) frame.add(1),
         spsel = in(reg) CONTROL_SPSEL,
@@ -183,6 +191,7 @@ pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
 }
 
 const CFSR: *mut u32 = 0xE000_ED28 as *mut u32;
+const SFSR: *mut u32 = 0xE000_EDE4 as *mut u32;
 const HFSR: *mut u32 = 0xE000_ED2C as *mut u32;
 const MMFAR: *const usize = 0xE000_ED34 as *const usize;
 const BFAR: *const usize = 0xE000_ED38 as *const usize;
@@ -223,11 +232,15 @@ unsafe fn take_fault() -> Fault {
     };
     CFSR.write_volatile(cfsr);
     HFSR.write_volatile(HFSR.read_volatile());
+    let sfsr = SFSR.read_volatile();
+    SFSR.write_volatile(sfsr);
     // If the task made a system call for which there was no room on its stack,
     // the call is still pending. The next task must not make it instead.
     SHCSR.write_volatile(SHCSR.read_volatile() & !SHCSR_SVCALL_PENDED);
 
-    let what = if cfsr & STKOF != 0 {
+    let what = if sfsr != 0 {
+        "left Secure state"
+    } else if cfsr & STKOF != 0 {
         "stack overflow"
     } else if cfsr & IACCVIOL != 0 {
         "cannot execute"
@@ -240,7 +253,7 @@ unsafe fn take_fault() -> Fault {
     } else {
         "exception"
     };
-    let pc = if cfsr & NO_FRAME != 0 { 0 } else { pc(CURRENT) };
+    let pc = if cfsr & NO_FRAME != 0 || !has_frame(CURRENT) { 0 } else { pc(CURRENT) };
     Fault { what, pc, address }
 }
 
@@ -248,15 +261,27 @@ unsafe fn take_fault() -> Fault {
 unsafe extern "C" fn handle_trap() -> *mut Context {
     const SVCALL: usize = 11;
     const SYSTICK: usize = 15;
-    let why = match exception_number() {
+    let exception = exception_number();
+    if exception < SVCALL {
+        CURRENT = kernel_entry(Entered::Fault(take_fault()));
+        return CURRENT;
+    }
+    if !has_frame(CURRENT) {
+        // Stop the task. A tick or device interrupt then comes from the next one.
+        let what = "stack pointer outside of the stack";
+        CURRENT = kernel_entry(Entered::Fault(Fault { what, pc: 0, address: Some((*CURRENT).0[V8M_SP]) }));
+        if exception == SVCALL {
+            return CURRENT;
+        }
+    }
+    let why = match exception {
         SVCALL => {
             let [a, b, c, number] = (*frame(CURRENT)).r0_r3;
             Entered::Syscall { number, args: [a, b, c] }
         }
         SYSTICK if !timer::ack() => return CURRENT,
         SYSTICK => Entered::Tick,
-        n if n >= 16 => Entered::Interrupt(n - 16),
-        _ => Entered::Fault(take_fault()),
+        n => Entered::Interrupt(n - 16),
     };
     CURRENT = kernel_entry(why);
     CURRENT
@@ -268,8 +293,17 @@ pub fn syscall(number: usize, [mut a, mut b, c]: [usize; 3]) -> [usize; 2] {
     [a, b]
 }
 
-/// The task chose this address, but the hardware wrote the frame there with the
-/// task's own rights, so it is memory that the task may write.
+/// Whether the hardware saved a frame on the running task's own stack. Anywhere
+/// else, another task could change it, and with it what this task does.
+unsafe fn has_frame(context: *mut Context) -> bool {
+    let stack = crate::tasks::running_stack();
+    let sp = (*context).0[V8M_SP];
+    (*context).0[V8M_EXC_RETURN] == EXC_RETURN_THREAD_PSP
+        && stack.start <= sp
+        && sp <= stack.end - size_of::<Frame>()
+}
+
+/// Valid if `has_frame` was true when the task entered the kernel.
 unsafe fn frame(context: *mut Context) -> *mut Frame {
     (*context).0[V8M_SP] as *mut Frame
 }

@@ -36,6 +36,8 @@ MUTANTS = {
     "arm64-encode-sysreg": (ARM64, "arch/arm64/encode.rs", "Sys::Status => 4 << 12,  ", "Sys::Status => 4 << 12 | 1 << 5,  "),
     "v8m-privileged-tasks": (V8M, "arch/armv8m/mod.rs", "if privileged { 0 } else { CONTROL_UNPRIVILEGED }", "0"),
     "v8m-call-left-pending": (V8M, "arch/armv8m/mod.rs", "    SHCSR.write_volatile(SHCSR.read_volatile() & !SHCSR_SVCALL_PENDED);\n", ""),
+    "v8m-foreign-frame": (V8M, "arch/armv8m/mod.rs", "\n        && stack.start <= sp\n        && sp <= stack.end - size_of::<Frame>()", " || stack.start == sp"),
+    "arm64-thread-not-saved": (ARM64, "arch/arm64/encode.rs", "Sys::Thread => 3 << 16 | 13 << 12 | 2 << 5,", "Sys::Thread => 3 << 16 | 13 << 12 | 3 << 5,"),
     "v8m-no-mpu": (V8M, "arch/armv8m/mod.rs", "    MPU_CTRL.write_volatile(MPU_CTRL_ENABLE_PRIVDEFENA);\n", ""),
     "v8m-executable-data": (V8M, "arch/armv8m/mod.rs", "Access::ReadWrite => NEVER_EXECUTE,", "Access::ReadWrite => 0,"),
     "arm64-executable-data": (ARM64, "arch/arm64/mmu.rs", "Access::ReadWrite => EL0 | NEVER_EXECUTE_EL0 | NEVER_EXECUTE_EL1,", "Access::ReadWrite => EL0 | NEVER_EXECUTE_EL1,"),

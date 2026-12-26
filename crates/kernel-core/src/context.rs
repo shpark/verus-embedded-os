@@ -28,6 +28,8 @@ pub enum Sys {
     SpLimit,
     /// Whether the task is privileged (-, -, `control`).
     Control,
+    /// For the task's own use (-, `tpidr_el0`, -).
+    Thread,
 }
 
 /// One instruction. `slot` counts words from the base register.
@@ -147,6 +149,11 @@ pub const STATUS: usize = 33;
 
 pub const SAVE_AREA: usize = 34;
 
+/// arm64 has one more.
+pub const THREAD: usize = 34;
+
+pub const ARM64_SAVE_AREA: usize = 35;
+
 /// RISC-V, base `x31`. The trap handler has exchanged `x31` and `mscratch`.
 /// `x0` is constant, so word 0 is not used.
 pub open spec fn riscv_save_spec(i: int) -> Op {
@@ -236,12 +243,16 @@ pub open spec fn arm64_save_spec(i: int) -> Op {
         Op::Store { reg: 0, slot: PC }
     } else if i == 35 {
         Op::ReadSys { reg: 0, sys: Sys::Status }
-    } else {
+    } else if i == 36 {
         Op::Store { reg: 0, slot: STATUS }
+    } else if i == 37 {
+        Op::ReadSys { reg: 0, sys: Sys::Thread }
+    } else {
+        Op::Store { reg: 0, slot: THREAD }
     }
 }
 
-pub const ARM64_SAVE: usize = 37;
+pub const ARM64_SAVE: usize = 39;
 
 pub const fn arm64_save(i: usize) -> (op: Op)
     requires
@@ -256,6 +267,8 @@ pub const fn arm64_save(i: usize) -> (op: Op)
         34 => Op::Store { reg: 0, slot: PC },
         35 => Op::ReadSys { reg: 0, sys: Sys::Status },
         36 => Op::Store { reg: 0, slot: STATUS },
+        37 => Op::ReadSys { reg: 0, sys: Sys::Thread },
+        38 => Op::Store { reg: 0, slot: THREAD },
         _ => Op::Store { reg: i, slot: i },
     }
 }
@@ -274,12 +287,16 @@ pub open spec fn arm64_restore_spec(i: int) -> Op {
         Op::Load { reg: 0, slot: STATUS }
     } else if i == 5 {
         Op::WriteSys { sys: Sys::Status, reg: 0 }
+    } else if i == 6 {
+        Op::Load { reg: 0, slot: THREAD }
+    } else if i == 7 {
+        Op::WriteSys { sys: Sys::Thread, reg: 0 }
     } else {
-        Op::Load { reg: (i - 6) as usize, slot: (i - 6) as usize }
+        Op::Load { reg: (i - 8) as usize, slot: (i - 8) as usize }
     }
 }
 
-pub const ARM64_RESTORE: usize = 37;
+pub const ARM64_RESTORE: usize = 39;
 
 pub const fn arm64_restore(i: usize) -> (op: Op)
     requires
@@ -294,7 +311,9 @@ pub const fn arm64_restore(i: usize) -> (op: Op)
         3 => Op::WriteSys { sys: Sys::Pc, reg: 0 },
         4 => Op::Load { reg: 0, slot: STATUS },
         5 => Op::WriteSys { sys: Sys::Status, reg: 0 },
-        _ => Op::Load { reg: i - 6, slot: i - 6 },
+        6 => Op::Load { reg: 0, slot: THREAD },
+        7 => Op::WriteSys { sys: Sys::Thread, reg: 0 },
+        _ => Op::Load { reg: i - 8, slot: i - 8 },
     }
 }
 
@@ -455,9 +474,9 @@ pub proof fn riscv_context_survives(trap: Machine, back: Machine, patch: Map<int
 /// pointer is `sp_el0`. The results of a call are in words 0 and 1.
 pub proof fn arm64_context_survives(trap: Machine, back: Machine, patch: Map<int, int>)
     requires
-        area_ok((trap.regs)(31), SAVE_AREA as int, 8),
+        area_ok((trap.regs)(31), ARM64_SAVE_AREA as int, 8),
         (back.regs)(31) == (trap.regs)(31),
-        forall|k: int| 0 <= k < SAVE_AREA ==> #[trigger] word(back, (back.regs)(31), k, 8) == patched(
+        forall|k: int| 0 <= k < ARM64_SAVE_AREA ==> #[trigger] word(back, (back.regs)(31), k, 8) == patched(
             patch,
             k,
             word(after_arm64_save(trap), (back.regs)(31), k, 8),
@@ -465,11 +484,12 @@ pub proof fn arm64_context_survives(trap: Machine, back: Machine, patch: Map<int
     ensures
         ({
             let end = after_arm64_restore(back);
-            &&& same_outside(after_arm64_save(trap), trap, (trap.regs)(31), SAVE_AREA as int, 8)
+            &&& same_outside(after_arm64_save(trap), trap, (trap.regs)(31), ARM64_SAVE_AREA as int, 8)
             &&& forall|r: int| 0 <= r < 31 ==> #[trigger] (end.regs)(r) == patched(patch, r, (trap.regs)(r))
             &&& (end.sys)(Sys::Sp) == patched(patch, 31, (trap.sys)(Sys::Sp))
             &&& (end.sys)(Sys::Pc) == patched(patch, PC as int, (trap.sys)(Sys::Pc))
             &&& (end.sys)(Sys::Status) == patched(patch, STATUS as int, (trap.sys)(Sys::Status))
+            &&& (end.sys)(Sys::Thread) == patched(patch, THREAD as int, (trap.sys)(Sys::Thread))
             &&& (end.regs)(31) == (back.regs)(31)
             &&& end.mem == back.mem
         }),
@@ -485,6 +505,7 @@ pub proof fn arm64_context_survives(trap: Machine, back: Machine, patch: Map<int
     assert(word(back, area, 31, 8) == patched(patch, 31, word(saved, area, 31, 8)));
     assert(word(back, area, PC as int, 8) == patched(patch, PC as int, word(saved, area, PC as int, 8)));
     assert(word(back, area, STATUS as int, 8) == patched(patch, STATUS as int, word(saved, area, STATUS as int, 8)));
+    assert(word(back, area, THREAD as int, 8) == patched(patch, THREAD as int, word(saved, area, THREAD as int, 8)));
 }
 
 /// The same for the part of an Armv8-M context that software saves. The stack
@@ -635,7 +656,7 @@ proof fn lemma_riscv_restore(m: Machine, n: int, width: int)
 
 proof fn lemma_arm64_save(m: Machine, n: int)
     requires
-        area_ok((m.regs)(31), SAVE_AREA as int, 8),
+        area_ok((m.regs)(31), ARM64_SAVE_AREA as int, 8),
         0 <= n <= ARM64_SAVE,
     ensures
         ({
@@ -647,33 +668,35 @@ proof fn lemma_arm64_save(m: Machine, n: int)
             &&& n == 32 ==> (e.regs)(0) == (m.sys)(Sys::Sp)
             &&& n == 34 ==> (e.regs)(0) == (m.sys)(Sys::Pc)
             &&& n == 36 ==> (e.regs)(0) == (m.sys)(Sys::Status)
+            &&& n == 38 ==> (e.regs)(0) == (m.sys)(Sys::Thread)
             &&& forall|k: int| 0 <= k < n && k < 31 ==> #[trigger] word(e, area, k, 8) == (m.regs)(k)
             &&& n >= 33 ==> word(e, area, 31, 8) == (m.sys)(Sys::Sp)
             &&& n >= 35 ==> word(e, area, PC as int, 8) == (m.sys)(Sys::Pc)
             &&& n >= 37 ==> word(e, area, STATUS as int, 8) == (m.sys)(Sys::Status)
-            &&& same_outside(e, m, area, SAVE_AREA as int, 8)
+            &&& n >= 39 ==> word(e, area, THREAD as int, 8) == (m.sys)(Sys::Thread)
+            &&& same_outside(e, m, area, ARM64_SAVE_AREA as int, 8)
         }),
     decreases n,
 {
     if n > 0 {
         lemma_arm64_save(m, n - 1);
         if let Op::Store { slot, .. } = arm64_save_spec(n - 1) {
-            lemma_address((m.regs)(31), slot as int, SAVE_AREA as int, 8);
+            lemma_address((m.regs)(31), slot as int, ARM64_SAVE_AREA as int, 8);
         }
         let old = run(m, |i: int| arm64_save_spec(i), n - 1, 31, 8);
         let new = run(m, |i: int| arm64_save_spec(i), n, 31, 8);
         let area = (m.regs)(31);
         assert(new == step(old, arm64_save_spec(n - 1), 31, 8));
         if let Op::Store { slot, reg } = arm64_save_spec(n - 1) {
-            assert(0 <= slot < SAVE_AREA);
-            assert forall|k: int| 0 <= k < SAVE_AREA implies #[trigger] word(new, area, k, 8) == if k == slot {
+            assert(0 <= slot < ARM64_SAVE_AREA);
+            assert forall|k: int| 0 <= k < ARM64_SAVE_AREA implies #[trigger] word(new, area, k, 8) == if k == slot {
                 (old.regs)(reg as int)
             } else {
                 word(old, area, k, 8)
             } by {
                 lemma_slots_differ(area, k, slot as int, 8);
             }
-            assert(area <= area + slot * 8 < area + SAVE_AREA * 8);
+            assert(area <= area + slot * 8 < area + ARM64_SAVE_AREA * 8);
         } else {
             assert(new.mem == old.mem);
             assert forall|k: int| #[trigger] word(new, area, k, 8) == word(old, area, k, 8) by {}
@@ -683,7 +706,7 @@ proof fn lemma_arm64_save(m: Machine, n: int)
 
 proof fn lemma_arm64_restore(m: Machine, n: int)
     requires
-        area_ok((m.regs)(31), SAVE_AREA as int, 8),
+        area_ok((m.regs)(31), ARM64_SAVE_AREA as int, 8),
         0 <= n <= ARM64_RESTORE,
     ensures
         ({
@@ -697,14 +720,16 @@ proof fn lemma_arm64_restore(m: Machine, n: int)
             &&& n >= 4 ==> (e.sys)(Sys::Pc) == word(m, area, PC as int, 8)
             &&& n == 5 ==> (e.regs)(0) == word(m, area, STATUS as int, 8)
             &&& n >= 6 ==> (e.sys)(Sys::Status) == word(m, area, STATUS as int, 8)
-            &&& forall|r: int| 0 <= r < n - 6 ==> #[trigger] (e.regs)(r) == word(m, area, r, 8)
+            &&& n == 7 ==> (e.regs)(0) == word(m, area, THREAD as int, 8)
+            &&& n >= 8 ==> (e.sys)(Sys::Thread) == word(m, area, THREAD as int, 8)
+            &&& forall|r: int| 0 <= r < n - 8 ==> #[trigger] (e.regs)(r) == word(m, area, r, 8)
         }),
     decreases n,
 {
     if n > 0 {
         lemma_arm64_restore(m, n - 1);
         if let Op::Load { slot, .. } = arm64_restore_spec(n - 1) {
-            lemma_address((m.regs)(31), slot as int, SAVE_AREA as int, 8);
+            lemma_address((m.regs)(31), slot as int, ARM64_SAVE_AREA as int, 8);
         }
     }
 }

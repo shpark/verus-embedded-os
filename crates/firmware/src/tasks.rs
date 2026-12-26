@@ -195,6 +195,15 @@ pub unsafe fn interrupted() -> *mut Context {
     context((*SYSTEM.get()).dispatcher.current().index)
 }
 
+/// The stack of that task.
+///
+/// # Safety
+/// As for `interrupted`.
+pub unsafe fn running_stack() -> Range {
+    let system = &*SYSTEM.get();
+    system.layout.stack(system.dispatcher.current().index)
+}
+
 /// Handle one kernel entry and return the context to resume. The context of the
 /// running task has been saved.
 ///
