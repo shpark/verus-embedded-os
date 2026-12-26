@@ -7,8 +7,8 @@ usage: run-board.py [<board>] <elf>     the board may also come from BOARD
 QEMU_TIMEOUT (seconds, without loading) and QEMU_STDIN (forward stdin) are as for
 run-qemu.sh, so that this can be the runner of qemu-test.py, with --jobs 1.
 BOARD_PORT overrides the serial port. Exit status 124 means timeout, 125 that
-loading failed, and 3 that the chip has reset. Flash is never written. This needs
-a Python that has esptool.
+loading failed, and 3 that the chip has reset. Flash is never written. The ESP32
+needs a Python that has esptool, and the Pico 2 needs picotool: see board_pico2.py.
 """
 
 import contextlib
@@ -18,6 +18,8 @@ import select
 import struct
 import sys
 import time
+
+import board_pico2
 
 
 def load_esp32c6(elf, port):
@@ -48,6 +50,7 @@ def load_esp32c6(elf, port):
 # Each: how to load and start, and the serial port.
 BOARDS = {
     "esp32c6": (load_esp32c6, "/dev/ttyUSB0"),
+    "pico2": (board_pico2.load, None),  # finds it by its USB IDs
 }
 
 LAST_LINE = re.compile(rb"^verus-kernel: exit (\d+)\r?\n", re.MULTILINE)
