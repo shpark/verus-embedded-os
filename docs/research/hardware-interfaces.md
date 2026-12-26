@@ -70,8 +70,8 @@ error. [S] With the bit order of the ISA manual, our comparison reports 761,998 
 
 Dashed: documented, but no interrupt came through it.
 
-[M] A software interrupt on line 9 gave the following. Two different programs agree, and the order of
-the tries does not matter:
+[M] A software interrupt on line 9 gave the following. Two different programs agree. Ours
+([log](../experimental/uart-rx/esp32c6/result.txt)) tried INTPRI, PLIC_MX, PLIC_MX, INTPRI, twice:
 
 | Enabled in | Trap |
 |---|---|
@@ -125,17 +125,18 @@ What it does not say:
 
 ### What the board said
 
-[M] We ran the same clauses against the ESP32-C6: 100,000 random operations, 40,457 bytes, three runs with
-the same result ([log](../experimental/uart-rx/esp32c6/result.txt)).
+[M] We ran the same clauses against the ESP32-C6: 100,000 random operations, 40,457 bytes ([log](../experimental/uart-rx/esp32c6/result.txt)).
+Two more runs of the same sequence printed the same.
 
-- **No violation without overflow.** An arrival raises the interrupt, only software lowers it, and
-  bytes come in order.
+- **No violation without overflow.** An arrival raised the interrupt, taking a byte did not lower it, and
+  bytes came in order. Whether it can fall while nobody touches the UART was not checked.
 - **The interrupt comes back.** Cleared while bytes wait, it was up again in 10,926 of 10,926 cases.
-  So the usual mistake above is harmless on this chip. The proven order does not depend on it. The
-  UART of the RP2350 is of another kind and has not been tested.
+  Also when a byte came between the look and the clear, its interrupt was not lost. So the usual
+  mistake above seems harmless on this chip, but arrivals during an access were not tried. The proven
+  order does not depend on it. The UART of the RP2350 is of another kind and has not been tested.
 - **The threshold** counts as reached at the number itself, not above it.
 - **The model was wrong about overflow.** We had assumed that a byte that finds the FIFO full
-  disappears. In fact it overwrites one that waits:
+  disappears. In fact wrong bytes came out, as if new ones overwrite those that wait:
 
 | Sent, none taken | Came out | Wrong |
 |---|---|---|
@@ -143,11 +144,9 @@ the same result ([log](../experimental/uart-rx/esp32c6/result.txt)).
 | 133 | 132 | 1 |
 | 200 | 132 | 68 |
 
-The next byte after that is wrong too, until the FIFO is reset. So the first version of our theorem,
+The next byte sent after that came out wrong too. After a reset of the FIFO, bytes were right again. So the first version of our theorem,
 bytes in order whatever happens, was proven and false on this chip. It now holds only without
 overflow. The manual gives 128 bytes for the FIFO, and the chip held 132 in loopback.
-
-The test sends one byte and waits for it, so it did not try arrivals in the middle of an access.
 
 Tests for the RP2350 are in [`docs/experimental`](../experimental/README.md).
 

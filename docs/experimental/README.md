@@ -8,7 +8,7 @@ Not part of the kernel, and not run by `scripts/check.sh`. They belong to
 | `uart-rx/uart_rx.rs` | Can a receive path be proven against a UART that runs by itself? | yes: 6 verified, 0 errors |
 | `uart-rx/mutants.py` | Does the proof reject planted bugs? | yes: 6 of 6 |
 | `pmp-rtl/` | Does our PMP rule describe the RP2350's logic? | loads, stores, 32-bit fetches: yes. 16-bit fetches at an edge: no |
-| `uart-rx/esp32c6/` | Is the UART model true for the ESP32-C6? Which registers enable interrupts? How do fetches behave at an edge? | run, see `result.txt`. The model was wrong about overflow, now corrected. Only PLIC_MX. As our rule says |
+| `uart-rx/esp32c6/` | Is the UART model true for the ESP32-C6? Which registers enable interrupts? How do fetches behave at an edge? | run, see `result.txt`. The model was wrong about overflow, now corrected. The software interrupt arrived through PLIC_MX, not INTPRI. Fetches follow our rule |
 | `uart-rx/pico2/` | Is the UART model true for the RP2350? | built, not run |
 | `pmp-rtl/pico2/` | Does the chip behave as its RTL at an edge? | built, not run |
 

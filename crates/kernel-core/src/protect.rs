@@ -128,9 +128,18 @@ fn config(access: Access, bits: PmpBits) -> (c: u8)
     c
 }
 
+pub open spec fn everything_spec() -> usize {
+    if usize::MAX == 0xffff_ffff {
+        0x1fff_ffff
+    } else {
+        0x1f_ffff_ffff_ffff as usize
+    }
+}
+
 /// `pmpaddr` for the whole address space.
 fn everything() -> (y: usize)
     ensures
+        y == everything_spec(),
         forall|a: int| 0 <= a < address_limit() ==> #[trigger] napot_has(y as nat, a),
 {
     proof {
@@ -145,6 +154,38 @@ fn everything() -> (y: usize)
     } else {
         (0x1f_ffff_ffff_ffffu64) as usize
     }
+}
+
+/// What `pmp` computes, word by word.
+pub open spec fn pmp_addr(regions: Seq<(Range, Access)>) -> Seq<usize> {
+    seq![
+        napot_spec(regions[3].0),
+        napot_spec(regions[0].0),
+        napot_spec(regions[1].0),
+        napot_spec(regions[2].0),
+        everything_spec(),
+    ]
+}
+
+pub open spec fn pmp_configs(regions: Seq<(Range, Access)>, bits: PmpBits, deny_rest: bool) -> Seq<u8> {
+    seq![
+        pmp_config(regions[3].1, bits),
+        pmp_config(regions[0].1, bits),
+        pmp_config(regions[1].1, bits),
+        pmp_config(regions[2].1, bits),
+        if deny_rest { 0x18 } else { 0 },
+    ]
+}
+
+/// To go from one task to another, it is enough to write the address of the first
+/// entry: then all words are those that `pmp` computes for the other task.
+pub proof fn switching_changes_the_stack_only(l: Layout, from: int, to: int, bits: PmpBits, deny_rest: bool)
+    ensures
+        pmp_addr(l.regions_spec(to)) == pmp_addr(l.regions_spec(from)).update(0, napot_spec(l.stack_spec(to))),
+        pmp_configs(l.regions_spec(to), bits, deny_rest) == pmp_configs(l.regions_spec(from), bits, deny_rest),
+{
+    assert(pmp_addr(l.regions_spec(to)) =~= pmp_addr(l.regions_spec(from)).update(0, napot_spec(l.stack_spec(to))));
+    assert(pmp_configs(l.regions_spec(to), bits, deny_rest) =~= pmp_configs(l.regions_spec(from), bits, deny_rest));
 }
 
 /// The entries for the regions of a task: its stack, code, constants and
@@ -163,11 +204,8 @@ pub fn pmp(regions: &[(Range, Access); 4], bits: PmpBits, deny_rest: bool) -> (r
         deny_rest ==> forall|a: int| 0 <= a < address_limit() ==> #[trigger] r.decided(a),
         !deny_rest ==> forall|a: int, i: int, j: int|
             0 <= i < 5 && 0 <= j < 5 && #[trigger] r.matches(i, a) && #[trigger] r.matches(j, a) ==> i == j,
-        // Another stack changes only the address of the first entry.
-        r.addr@[0] == napot_spec(regions@[3].0),
-        forall|i: int| 1 <= i < 4 ==> #[trigger] r.addr@[i] == napot_spec(regions@[i - 1].0),
-        r.config@[0] == pmp_config(regions@[3].1, bits),
-        forall|i: int| 1 <= i < 4 ==> #[trigger] r.config@[i] == pmp_config(regions@[i - 1].1, bits),
+        r.addr@ == pmp_addr(regions@),
+        r.config@ == pmp_configs(regions@, bits, deny_rest),
 {
     let [(text, a0), (rodata, a1), (data, a2), (stack, a3)] = *regions;
     assert(regions@[0] == (text, a0) && regions@[1] == (rodata, a1) && regions@[2] == (data, a2) && regions@[3] == (stack, a3));
@@ -177,6 +215,8 @@ pub fn pmp(regions: &[(Range, Access); 4], bits: PmpBits, deny_rest: bool) -> (r
         config: [config(a3, bits), config(a0, bits), config(a1, bits), config(a2, bits), last],
     };
     proof {
+        assert(r.addr@ =~= pmp_addr(regions@));
+        assert(r.config@ =~= pmp_configs(regions@, bits, deny_rest));
         assert(0u8 & 0x18 == 0 && 0x18u8 & 0x18 == 0x18) by (bit_vector);
         assert(0x18u8 & 1 == 0 && 0x18u8 & 2 == 0 && 0x18u8 & 4 == 0) by (bit_vector);
         assert(0u8 & 1 == 0 && 0u8 & 2 == 0 && 0u8 & 4 == 0) by (bit_vector);

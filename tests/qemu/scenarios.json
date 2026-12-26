@@ -287,6 +287,8 @@
       "FAULT: task \\d stopped",
       "isolation: change of state\n",
       "FAULT: task \\d stopped",
+      "isolation: execute constants\n",
+      "FAULT: task \\d stopped",
       "isolation: pass"
     ]
   },

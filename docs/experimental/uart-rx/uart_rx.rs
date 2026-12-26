@@ -21,8 +21,8 @@ pub ghost struct Device {
     pub taken: nat,
     /// The latched interrupt, before the enable bit.
     pub raw: bool,
-    /// Bytes that came when the FIFO was full. On the ESP32-C6 such a byte overwrites one
-    /// that waits, and what comes out is wrong from then on, until the FIFO is reset.
+    /// Bytes that came when the FIFO was full. On the ESP32-C6 wrong bytes come out after
+    /// that, so the model promises nothing about their values.
     pub lost: nat,
 }
 
