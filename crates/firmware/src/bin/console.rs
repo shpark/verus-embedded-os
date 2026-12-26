@@ -20,21 +20,25 @@ firmware::app!(
 );
 
 /// What was typed and not read yet. USB can bring 64 bytes at once, more than a queue holds.
-/// Only the handler writes it, and only the shell takes from it.
+/// Only the handler writes it, and only the shell takes from it. More than 127 unread bytes do
+/// not fit: `LOST` stands where the others are missing.
 static TYPED: [AtomicU8; 128] = [const { AtomicU8::new(0) }; 128];
 /// A unit for each byte in it.
 static READY: Semaphore = Semaphore::new(0);
 static WRITTEN: AtomicUsize = AtomicUsize::new(0);
 static READ: AtomicUsize = AtomicUsize::new(0);
-static LOST: AtomicU32 = AtomicU32::new(0);
+/// Never part of UTF-8 text.
+const LOST: u8 = 0xff;
 
 fn receive(interrupt: &mut Interrupt) {
     while let Some(byte) = uart::read() {
         let at = WRITTEN.load(Relaxed);
-        if at.wrapping_sub(READ.load(Acquire)) == TYPED.len() {
-            LOST.fetch_add(1, Relaxed);
-            continue;
-        }
+        // The last free place always gets `LOST`. So when none is left, the mark is there.
+        let byte = match TYPED.len() - at.wrapping_sub(READ.load(Acquire)) {
+            0 => continue,
+            1 => LOST,
+            _ => byte,
+        };
         TYPED[at % TYPED.len()].store(byte, Relaxed);
         WRITTEN.store(at.wrapping_add(1), Release);
         interrupt.give(&READY).unwrap();
@@ -49,12 +53,20 @@ fn read_byte() -> u8 {
     byte
 }
 
-/// Read a line and echo it. What does not fit is ignored.
+/// Read a line and echo it. What does not fit is ignored. A line with lost bytes counts as
+/// empty: what is left of it could be another command.
 fn read_line(line: &mut [u8]) -> &str {
     let mut len = 0;
+    let mut damaged = false;
     loop {
         match read_byte() {
+            b'\r' | b'\n' if damaged => return "",
             b'\r' | b'\n' => break,
+            LOST if !damaged => {
+                damaged = true;
+                println!("\ntoo fast: input lost, ignored up to the next Enter");
+            }
+            _ if damaged => {}
             8 | 127 if len > 0 => {
                 len -= 1;
                 let _ = write!(Console, "\x08 \x08");
@@ -78,11 +90,6 @@ extern "C" fn shell() -> ! {
     loop {
         let _ = write!(Console, "> ");
         let line = read_line(&mut line);
-        let lost = LOST.swap(0, Relaxed);
-        if lost > 0 {
-            println!("too fast: {lost} bytes lost, line ignored");
-            continue;
-        }
         let (command, argument) = line.split_once(' ').unwrap_or((line, ""));
         match (command, argument) {
             ("", _) => {}
@@ -91,6 +98,10 @@ extern "C" fn shell() -> ! {
             ("blink", ms) => match ms.parse() {
                 Ok(ms @ 10..=10_000) => LIGHT.send(ms).unwrap(),
                 _ => println!("blink needs 10 to 10000 ms"),
+            },
+            ("sleep", ms) => match ms.parse() {
+                Ok(ms @ 1..=10_000) => tasks::sleep(ms),
+                _ => println!("sleep needs 1 to 10000 ms"),
             },
             ("uptime", _) => {
                 let ms = tasks::ticks();
@@ -113,7 +124,7 @@ extern "C" fn shell() -> ! {
                 println!("console: bye");
                 tasks::shutdown(0)
             }
-            _ => println!("led on | led off | blink <ms> | uptime | crash | quit"),
+            _ => println!("led on | led off | blink <ms> | sleep <ms> | uptime | crash | quit"),
         }
     }
 }

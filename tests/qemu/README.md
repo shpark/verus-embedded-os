@@ -51,7 +51,8 @@ must be faster than that, or it fails there without any planted bug, and every b
 
 ## Samples
 
-In QEMU, on any of the four targets:
+In QEMU, on any of the four targets `riscv32imac-unknown-none-elf`, `riscv64imac-unknown-none-elf`,
+`aarch64-unknown-none-softfloat` and `thumbv8m.main-none-eabi`:
 
 ```bash
 cargo run -p firmware --bin beacon --target riscv32imac-unknown-none-elf
@@ -78,8 +79,7 @@ The same goes for `beacon` and `philosophers`, which need no `QEMU_STDIN`. A lin
 is sent when you press Enter, and shows twice: the shell echoes it too. **None of these three
 has run on a board yet**; they were only built for them. For `blinky`, see [Blinky](#blinky).
 
-The test of `console` does not wait for the LED to blink. To check that by hand, type
-`blink 100` and then `uptime` twice.
+In QEMU there is no LED to see. To check that it blinks, type `blink 100` and then `uptime` twice.
 
 ## Boot firmware
 

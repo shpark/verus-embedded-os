@@ -478,7 +478,7 @@
       "a bug in a helper",
       "still here, 0 helpers left",
       "no helper left",
-      "LED changed \\d+ times",
+      "LED changed \\d{2,} times",
       "LED off",
       "led on \\| led off",
       "console: bye"
@@ -514,7 +514,7 @@
       ],
       [
         "never runs again\\n> ",
-        "uptime\n"
+        "sleep 400\nuptime\n"
       ],
       [
         "times\\n> ",
@@ -523,6 +523,45 @@
       [
         "LED off\\n> ",
         "this line is longer than the forty characters that the shell keeps\nquit\n"
+      ]
+    ]
+  },
+  {
+    "name": "console-overrun",
+    "image": "console",
+    "description": "Sample: when input comes faster than the shell reads, no line with missing bytes runs as a command.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": [
+      "PANIC",
+      "FAULT",
+      "still here",
+      "led on \\| led off"
+    ],
+    "ordered_patterns": [
+      "> sleep 1000\n> led on\nLED on",
+      "too fast: input lost",
+      "^> uptime\n",
+      "LED changed 18 times",
+      "console: bye"
+    ],
+    "max_matches": {
+      "^LED on": 18,
+      "too fast": 1
+    },
+    "dialogue": [
+      [
+        "type help\\n> ",
+        "sleep 1000\n"
+      ],
+      [
+        "sleep 1000\n",
+        "led on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\nled on\n"
+      ],
+      [
+        "too fast.*\n",
+        "crash\nuptime\nquit\n"
       ]
     ]
   }

@@ -11,6 +11,8 @@ use firmware::sync::Semaphore;
 use firmware::{board, println, tasks};
 
 /// Ticks are milliseconds. A dash is three dots. Raise this to read the signs by eye.
+/// The whole run takes 56 dots, and the scripts stop it after 10 seconds: above 150, set
+/// `QEMU_TIMEOUT` to more seconds, for a board too.
 const DOT: u32 = 50;
 /// How long to wait for a sign of life. The longer letter, B, takes 12 dots.
 const LIMIT: u32 = 16 * DOT;
