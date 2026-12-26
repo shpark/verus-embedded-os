@@ -368,15 +368,15 @@ impl Layout {
     }
 
     /// The memory protection lets `task` read address `a`.
-    pub open spec fn may_read(self, task: int, a: int) -> bool {
+    pub open spec fn task_can_read(self, task: int, a: int) -> bool {
         exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.has(a)
     }
 
-    pub open spec fn may_write(self, task: int, a: int) -> bool {
+    pub open spec fn task_can_write(self, task: int, a: int) -> bool {
         exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.has(a) && self.regions_spec(task)[i].1 == Access::ReadWrite
     }
 
-    pub open spec fn may_execute(self, task: int, a: int) -> bool {
+    pub open spec fn task_can_execute(self, task: int, a: int) -> bool {
         exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.has(a) && self.regions_spec(task)[i].1 == Access::Code
     }
 }
@@ -388,9 +388,9 @@ pub proof fn tasks_have_what_they_need(l: Layout, task: int, a: int)
         l.wf(),
         0 <= task < MAX_TASKS,
     ensures
-        l.text.has(a) ==> l.may_execute(task, a),
-        l.text.has(a) || l.rodata.has(a) ==> l.may_read(task, a),
-        l.data.has(a) || l.stack_spec(task).has(a) ==> l.may_read(task, a) && l.may_write(task, a) && !l.may_execute(task, a),
+        l.text.has(a) ==> l.task_can_execute(task, a),
+        l.text.has(a) || l.rodata.has(a) ==> l.task_can_read(task, a),
+        l.data.has(a) || l.stack_spec(task).has(a) ==> l.task_can_read(task, a) && l.task_can_write(task, a) && !l.task_can_execute(task, a),
 {
     let own = l.stack_spec(task);
     let regions = l.regions_spec(task);
@@ -401,7 +401,7 @@ pub proof fn tasks_have_what_they_need(l: Layout, task: int, a: int)
     assert(regions[2] == (l.data, Access::ReadWrite) && regions[3] == (own, Access::ReadWrite));
     if l.data.has(a) || own.has(a) {
         assert(!l.text.has(a));
-        assert(!l.may_execute(task, a));
+        assert(!l.task_can_execute(task, a));
     }
 }
 
@@ -413,14 +413,14 @@ pub proof fn tasks_are_isolated(l: Layout, task: int, a: int)
         l.wf(),
         0 <= task < MAX_TASKS,
     ensures
-        l.kernel.has(a) ==> !l.may_read(task, a) && !l.may_write(task, a),
+        l.kernel.has(a) ==> !l.task_can_read(task, a) && !l.task_can_write(task, a),
         forall|other: int|
-            0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a) ==> !l.may_read(task, a) && !l.may_write(
+            0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a) ==> !l.task_can_read(task, a) && !l.task_can_write(
                 task,
                 a,
             ),
-        l.text.has(a) || l.rodata.has(a) ==> !l.may_write(task, a),
-        forall|writer: int| 0 <= writer < MAX_TASKS && #[trigger] l.may_write(writer, a) ==> !l.may_execute(task, a),
+        l.text.has(a) || l.rodata.has(a) ==> !l.task_can_write(task, a),
+        forall|writer: int| 0 <= writer < MAX_TASKS && #[trigger] l.task_can_write(writer, a) ==> !l.task_can_execute(task, a),
 {
     lemma_stack(l, task);
     let own = l.stack_spec(task);
@@ -428,16 +428,16 @@ pub proof fn tasks_are_isolated(l: Layout, task: int, a: int)
     if l.kernel.has(a) {
         assert(l.protected(a));
     }
-    assert forall|other: int| 0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a) implies !l.may_read(
+    assert forall|other: int| 0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a) implies !l.task_can_read(
         task,
         a,
-    ) && !l.may_write(task, a) by {
+    ) && !l.task_can_write(task, a) by {
         lemma_stack(l, other);
         lemma_stacks_apart(l, task, other);
         assert(l.stacks.has(a));
         assert(l.protected(a));
     }
-    assert forall|writer: int| 0 <= writer < MAX_TASKS && #[trigger] l.may_write(writer, a) implies !l.may_execute(task, a) by {
+    assert forall|writer: int| 0 <= writer < MAX_TASKS && #[trigger] l.task_can_write(writer, a) implies !l.task_can_execute(task, a) by {
         lemma_stack(l, writer);
         assert(l.stack_spec(writer).has(a) ==> l.stacks.has(a));
         assert(l.data.has(a) || l.stacks.has(a));
