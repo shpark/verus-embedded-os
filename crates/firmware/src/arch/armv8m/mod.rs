@@ -86,7 +86,8 @@ const KERNEL_PRIORITY: u32 = 0xff;
 const SHCSR: *mut u32 = 0xE000_ED24 as *mut u32;
 /// MemManage, BusFault, UsageFault and SecureFault.
 const SHCSR_FAULTS_ENABLE: u32 = 0b1111 << 16;
-const SHCSR_SVCALL_PENDED: u32 = 1 << 15;
+/// UsageFault, MemManage, BusFault, SVCall, SecureFault and HardFault.
+const SHCSR_PENDED: u32 = 0b1111 << 12 | 0b11 << 20;
 
 /// # Safety
 /// `context` must be writable. `stack` must be unused, writable memory, with
@@ -234,9 +235,9 @@ unsafe fn take_fault() -> Fault {
     HFSR.write_volatile(HFSR.read_volatile());
     let sfsr = SFSR.read_volatile();
     SFSR.write_volatile(sfsr);
-    // If the task made a system call for which there was no room on its stack,
-    // the call is still pending. The next task must not make it instead.
-    SHCSR.write_volatile(SHCSR.read_volatile() & !SHCSR_SVCALL_PENDED);
+    // Without room on the stack, one instruction can cause two faults, or a fault
+    // and a system call. What is still pending must not count against the next task.
+    SHCSR.write_volatile(SHCSR.read_volatile() & !SHCSR_PENDED);
 
     let what = if sfsr != 0 {
         "left Secure state"

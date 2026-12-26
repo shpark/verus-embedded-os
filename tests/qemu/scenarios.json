@@ -304,5 +304,21 @@
       "shared-stack: start",
       "shared-stack: others go on"
     ]
+  },
+  {
+    "name": "two-faults",
+    "image": "two_faults",
+    "description": "When one action of a task causes two faults, only that task stops.",
+    "enabled_by_default": true,
+    "expected_exit": 0,
+    "timeout": 15,
+    "must_not_contain": ["PANIC"],
+    "ordered_patterns": [
+      "two-faults: start",
+      "FAULT: task \\d stopped",
+      "FAULT: task \\d stopped",
+      "two-faults: others go on"
+    ],
+    "max_matches": {"FAULT": 2}
   }
 ]
