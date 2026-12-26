@@ -12,7 +12,7 @@ use crate::tasks::{kernel_entry, Entered};
 use core::arch::{asm, global_asm};
 
 mod boot;
-pub mod selftest;
+mod selftest;
 
 /// Saved registers. The layout is known to the assembly below.
 #[repr(C, align(16))]
@@ -184,10 +184,8 @@ extern "C" fn kernel_fault() -> ! {
 unsafe extern "C" fn handle_trap(frame: *mut Frame) -> *mut Frame {
     let (cause, tval) = cause_and_value();
     let why = match cause {
-        CAUSE_TIMER => {
-            timer::ack();
-            Entered::Tick
-        }
+        CAUSE_TIMER if timer::ack() => Entered::Tick,
+        CAUSE_TIMER => return frame,
         CAUSE_ECALL_M => {
             (*frame).mepc += 4; // resume after the ecall
             Entered::Syscall { number: (*frame).a[7], arg: (*frame).a[0] }

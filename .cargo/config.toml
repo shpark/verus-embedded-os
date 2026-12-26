@@ -3,3 +3,9 @@ runner = "scripts/run-qemu.sh"
 
 [target.riscv64imac-unknown-none-elf]
 runner = "scripts/run-qemu.sh"
+
+[target.aarch64-unknown-none-softfloat]
+runner = "scripts/run-qemu.sh"
+
+[target."thumbv8m.main-none-eabi"]
+runner = "scripts/run-qemu.sh"

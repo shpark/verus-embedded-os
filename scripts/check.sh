@@ -20,7 +20,8 @@ verify() {
     grep 'verification results' <<<"$out" || { echo "$out"; echo "FAIL: nothing was verified"; return 1; }
 }
 
-targets=(riscv32imac-unknown-none-elf riscv64imac-unknown-none-elf)
+targets=(riscv32imac-unknown-none-elf riscv64imac-unknown-none-elf
+    aarch64-unknown-none-softfloat thumbv8m.main-none-eabi)
 
 # Build every target in one cargo run, then test them in parallel.
 firmware() {

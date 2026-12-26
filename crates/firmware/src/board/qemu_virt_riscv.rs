@@ -4,6 +4,9 @@ const UART_LSR: *const u8 = 0x1000_0005 as *const u8;
 const LSR_THR_EMPTY: u8 = 1 << 5;
 const FINISHER: *mut u32 = 0x10_0000 as *mut u32;
 
+/// QEMU needs no UART setup.
+pub fn init() {}
+
 pub fn putc(b: u8) {
     // SAFETY: fixed, always-mapped UART registers.
     unsafe {
@@ -57,9 +60,10 @@ pub mod timer {
     ///
     /// # Safety
     /// Call only from the timer interrupt.
-    pub unsafe fn ack() {
+    pub unsafe fn ack() -> bool {
         let lo = MTIMECMP.read_volatile() as u64;
         let hi = MTIMECMP.add(1).read_volatile() as u64;
         set_deadline((hi << 32 | lo) + CYCLES_PER_TICK);
+        true
     }
 }

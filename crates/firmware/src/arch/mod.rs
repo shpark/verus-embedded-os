@@ -6,14 +6,19 @@
 //! - `fn syscall(number, arg)`: enter the kernel from a task
 //! - `fn wait_for_interrupt()`: used by the idle task
 //! - `fn mask_interrupts()`: used when panicking
-//! - `selftest::{task_a, task_b, loops}`: register-integrity tasks
+//! - boot code that masks interrupts, sets up memory, and calls `kmain`
+//! - `reg_task_a`, `reg_task_b`: see `selftest`
 //!
 //! A port must run each kernel entry to completion with every kernel-entering
 //! interrupt masked, save the complete context of the interrupted task, and
-//! call `tasks::kernel_entry` exactly once per entry, resuming what it returns.
-//! A fault inside the kernel must be reported without re-entering it.
+//! call `tasks::kernel_entry` exactly once per tick or system call, resuming
+//! what it returns. A fault inside the kernel must be reported without
+//! re-entering it.
 
-#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
-mod riscv;
-#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
-pub use riscv::*;
+pub mod selftest;
+
+#[cfg_attr(any(target_arch = "riscv32", target_arch = "riscv64"), path = "riscv/mod.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "arm64/mod.rs")]
+#[cfg_attr(target_arch = "arm", path = "armv8m/mod.rs")]
+mod port;
+pub use port::*;

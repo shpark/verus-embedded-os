@@ -11,9 +11,12 @@ fi
 # ELF class (1 = 32-bit, 2 = 64-bit) and machine number, little-endian.
 class=$(od -An -tu1 -j4 -N1 "$1" | tr -d ' ')
 machine=$(od -An -tu2 -j18 -N2 "$1" | tr -d ' ')
+semihosting=(-semihosting-config enable=on,target=native) # for the exit status
 case "$machine:$class" in
     243:1) qemu=(qemu-system-riscv32 -machine virt -m 16M -bios none) ;;
     243:2) qemu=(qemu-system-riscv64 -machine virt -m 16M -bios none) ;;
+    183:2) qemu=(qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a53 -m 16M "${semihosting[@]}") ;;
+    40:1) qemu=(qemu-system-arm -machine mps2-an505 -cpu cortex-m33 "${semihosting[@]}") ;;
     *) echo "$0: unsupported ELF machine $machine, class $class" >&2; exit 2 ;;
 esac
 

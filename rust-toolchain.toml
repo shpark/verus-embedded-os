@@ -3,4 +3,9 @@
 channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy", "rust-src"]
-targets = ["riscv32imac-unknown-none-elf", "riscv64imac-unknown-none-elf"]
+targets = [
+    "riscv32imac-unknown-none-elf",
+    "riscv64imac-unknown-none-elf",
+    "aarch64-unknown-none-softfloat",
+    "thumbv8m.main-none-eabi",
+]

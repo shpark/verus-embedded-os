@@ -13,6 +13,7 @@ use kernel_core::types::{MAX_TASKS, NUM_PRIORITIES};
 /// Entered from the architecture's boot code: interrupts off, `.bss` zeroed.
 #[no_mangle]
 extern "C" fn kmain() -> ! {
+    board::init();
     println!("verus-kernel: boot ok (tasks={MAX_TASKS}, priorities={NUM_PRIORITIES})");
     // SAFETY: boot code, called once with interrupts off.
     unsafe { tasks::run(demo::TASKS) }

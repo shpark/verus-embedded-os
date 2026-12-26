@@ -1,19 +1,6 @@
-//! Register-integrity tasks: each keeps a distinct constant in every register
-//! and re-checks them forever while it is preempted. A corrupted register
-//! executes `ebreak`, which the trap handler reports as a panic.
+//! Register-integrity tasks: see `arch::selftest`.
+use crate::arch::selftest::SEEDS;
 use core::arch::global_asm;
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-
-// On RV64 the upper halves are distinct too, so a 32-bit save is caught.
-#[cfg(target_pointer_width = "32")]
-const SEEDS: [usize; 2] = [0x5a5a_1000, 0x35a5_2000];
-#[cfg(target_pointer_width = "64")]
-const SEEDS: [usize; 2] = [0x5a5a_1000_1111_1000, 0x35a5_2000_2222_2000];
-
-#[no_mangle]
-static REG_LOOPS_A: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-static REG_LOOPS_B: AtomicU32 = AtomicU32::new(0);
 
 global_asm!(
     r#"
@@ -74,23 +61,3 @@ reg_bad:
     seed_a = const SEEDS[0],
     seed_b = const SEEDS[1],
 );
-
-extern "C" {
-    fn reg_task_a() -> !;
-    fn reg_task_b() -> !;
-}
-
-pub extern "C" fn task_a() -> ! {
-    // SAFETY: runs forever on this task's own stack.
-    unsafe { reg_task_a() }
-}
-
-pub extern "C" fn task_b() -> ! {
-    // SAFETY: as above.
-    unsafe { reg_task_b() }
-}
-
-/// Completed check loops of each task.
-pub fn loops() -> (u32, u32) {
-    (REG_LOOPS_A.load(Relaxed), REG_LOOPS_B.load(Relaxed))
-}
