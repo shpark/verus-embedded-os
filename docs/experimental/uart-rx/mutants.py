@@ -29,6 +29,7 @@ MUTANTS = {
     }
 """, "")),
     "take twice, drop one": (READ, READ.replace(TAKE, "    let _ = take(base, Tracked(uart));\n" + TAKE)),
+    "clear the interrupt of another UART": (READ, READ.replace("clear_interrupt(base,", "clear_interrupt(base ^ 0x1000,")),
     "say done at the bound": ("        left = left - 1;\n    }\n    false\n", "        left = left - 1;\n    }\n    true\n"),
 }
 

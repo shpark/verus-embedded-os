@@ -6,7 +6,7 @@ Not part of the kernel, and not run by `scripts/check.sh`. They belong to
 | Experiment | Question | State |
 |---|---|---|
 | `uart-rx/uart_rx.rs` | Can a receive path be proven against a UART that runs by itself? | yes: 6 verified, 0 errors |
-| `uart-rx/mutants.py` | Does the proof reject planted bugs? | yes: 5 of 5 |
+| `uart-rx/mutants.py` | Does the proof reject planted bugs? | yes: 6 of 6 |
 | `pmp-rtl/` | Does our PMP rule describe the RP2350's logic? | loads, stores, 32-bit fetches: yes. 16-bit fetches at an edge: no |
 | `uart-rx/esp32c6/` | Is the UART model true for the ESP32-C6? Which registers enable interrupts? How do fetches behave at an edge? | built, not run |
 | `uart-rx/pico2/` | Is the UART model true for the RP2350? | built, not run |
@@ -16,7 +16,7 @@ Not part of the kernel, and not run by `scripts/check.sh`. They belong to
 
     . scripts/env.sh
     verus --crate-type=lib docs/experimental/uart-rx/uart_rx.rs
-    docs/experimental/uart-rx/mutants.py
+    python3 docs/experimental/uart-rx/mutants.py
     docs/experimental/pmp-rtl/run.sh           # needs git and verilator
 
 Trusted in `uart_rx.rs`: `Device::runs_to`, `taken_from`, the token `Uart` and the three register accesses.
@@ -33,7 +33,7 @@ UART1 is looped back inside the chip, so no wire is needed. UART0 reports at 115
 
     cd docs/experimental/uart-rx/pico2         # or pmp-rtl/pico2, with the RISC-V toolchain
     cmake -G Ninja -B build . && ninja -C build    # needs PICO_SDK_PATH
-    picotool load -x build/probe.elf           # after starting with BOOTSEL held
+    picotool load -x build/probe.elf           # or build/edges.elf; after starting with BOOTSEL held
 
 The program runs from RAM and reports over USB as soon as a terminal opens the port. Afterwards the
 chip waits in BOOTSEL. Plug it in again to start the program in flash.
