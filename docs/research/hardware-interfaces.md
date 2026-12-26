@@ -1,7 +1,7 @@
 # Verifying the hardware-facing layer
 
 Research notes of 2026-12-26, on `efd17f7`. Marks: **[M]** measured on our
-board during the port of the kernel to it, **[S]** simulated by
+ESP32-C6 (revision v0.1), **[S]** simulated by
 us, **[P]** proven by us, **[R]** read in the cited source, **[J]** our judgement.
 
 ## Answer
@@ -13,7 +13,8 @@ timer, the trap glue, boot and the register writes themselves are only tested: a
 Is the rest worth tackling? **Yes, but the hard part is not the proof.** It is to know what the
 chip does. We found one place where the logic of the RP2350 breaks a rule that our isolation proof
 assumes, and one where the registers in the ESP32-C6 manual delivered no interrupt. A proof from
-the manuals would have found neither. So the order is:
+the manuals would have found neither. And the first run on a board showed that our own model of a UART
+was wrong. So the order is:
 
 1. Test the rules that we assume about the hardware, against RTL and boards.
 2. Prove that the right protection registers are in force whenever a task runs.
@@ -47,12 +48,13 @@ with that RTL near the edges of 20,000 random layouts, 2,000,000 addresses:
 | 16-bit fetch, the logic allows more | 31,532 |
 | 16-bit fetch, the logic allows less | 300 |
 
-- **Effect:** a task can run one 16-bit instruction in the two bytes below its code. The last two
-  bytes of code cannot run if a stack follows directly. [J] The harm is small, and the present
+- **Effect:** the PMP permits a task to run one 16-bit instruction in the two bytes below its code. It
+  refuses the last two bytes of code if a stack follows directly. [J] The harm is small, and the present
   layout for the Pico 2 has no kernel memory below the code.
 - **Why nobody noticed:** no test tried a fetch right at an edge, and reading the registers back
   shows nothing.
-- **What it is not:** seen on a chip. We ran the PMP module of the version that Hazard3's
+- **Other chips:** [M] the PMP of the ESP32-C6 follows our rule at both edges.
+- **What it is not:** seen on an RP2350. We ran the PMP module of the version that Hazard3's
   documentation names for the RP2350, not the whole core.
 - **Fix:** put the real rule for fetches into `protect.rs`, demand a guard of two bytes in `Layout`, and
   prove isolation again with both. `TRUSTED.md` will list the difference until then.
@@ -68,7 +70,8 @@ error. [S] With the bit order of the ISA manual, our comparison reports 761,998 
 
 Dashed: documented, but no interrupt came through it.
 
-[M] On one chip of revision v0.1, in one configuration, a software interrupt on line 9 gave:
+[M] A software interrupt on line 9 gave the following. Two different programs agree. Ours
+([log](../experimental/uart-rx/esp32c6/result.txt)) tried INTPRI, PLIC_MX, PLIC_MX, INTPRI, twice:
 
 | Enabled in | Trap |
 |---|---|
@@ -77,7 +80,8 @@ Dashed: documented, but no interrupt came through it.
 | PLIC_MX, `0x20001000`, not in the manual | `mcause = 0x80000009`, line 9 |
 
 Here, a driver proven against the manual would have been a proven driver that gets no interrupt.
-[R] Espressif's own software uses the second block. More from the same probe:
+[R] Espressif's own software uses the second block. The next two points come from
+a probe made for the port, which is not part of this repository:
 
 - [M] After a load into RAM the ROM leaves all PMP entries off, but `mideleg` is `0x111`: some
   interrupts go to user mode until the kernel clears it.
@@ -100,23 +104,51 @@ The usual mistake is to empty the FIFO and then clear the interrupt:
 [P] [`uart_rx.rs`](../experimental/uart-rx/uart_rx.rs) proves the order that the ESP32-C6 port uses:
 clear, look, take. The device may take any steps in between.
 
-- Bytes come out in the order in which they entered the FIFO, and none comes twice.
+- While the FIFO has not overflowed, bytes come out in the order in which they came, and none twice.
 - When `read` returns `None`, an interrupt is pending exactly if a byte waits. So no wakeup is lost,
   and interrupts end. This is about that one moment. That the interrupt reaches the CPU, and the
   handler wakes the task, needs the interrupt controller and is not part of it.
 - The other order can lose a wakeup in the model. This is a theorem too, not a failed proof.
-- All five planted bugs are rejected.
+- All six planted bugs are rejected.
 
 What it does not say:
 
 - `while let Some(b) = read()` need not end, if bytes come faster than the loop. With a bound it
   ends, but may leave a byte without an interrupt. `drain_at_most` tells its caller when.
-- Bytes lost because the FIFO was full are counted in the model, but the driver does not report them.
-- The model must be true. The manual of the ESP32-C6 says in one place that the interrupt comes
+- After an overflow nothing is proven about the bytes. The driver of the port sees the flag and resets
+  the FIFO; that is not in the proof yet.
+- Whoever creates the token `Uart` vouches that the address belongs to this UART, and that no other
+  code uses it.
+- The model must be true, see below. The manual of the ESP32-C6 says in one place that the interrupt comes
   at the threshold, and in another that it comes above it. Neither chip's manual says clearly whether
   a cleared interrupt comes back while bytes wait. The model leaves this open, so the proof holds for both.
 
-Tests for this model on both boards are in [`docs/experimental`](../experimental/README.md).
+### What the board said
+
+[M] We ran the same clauses against the ESP32-C6: 100,000 random operations, 40,457 bytes ([log](../experimental/uart-rx/esp32c6/result.txt)).
+Two more runs of the same sequence printed the same.
+
+- **No violation without overflow.** An arrival raised the interrupt, taking a byte did not lower it, and
+  bytes came in order. Whether it can fall while nobody touches the UART was not checked.
+- **The interrupt comes back.** Cleared while bytes wait, it was up again in 10,926 of 10,926 cases.
+  Also when a byte came between the look and the clear, its interrupt was not lost. So the usual
+  mistake above seems harmless on this chip, but arrivals during an access were not tried. The proven
+  order does not depend on it. The UART of the RP2350 is of another kind and has not been tested.
+- **The threshold** counts as reached at the number itself, not above it.
+- **The model was wrong about overflow.** We had assumed that a byte that finds the FIFO full
+  disappears. In fact wrong bytes came out, as if new ones overwrite those that wait:
+
+| Sent, none taken | Came out | Wrong |
+|---|---|---|
+| 132 | 132 | 0 |
+| 133 | 132 | 1 |
+| 200 | 132 | 68 |
+
+The next byte sent after that came out wrong too. After a reset of the FIFO, bytes were right again. So the first version of our theorem,
+bytes in order whatever happens, was proven and false on this chip. It now holds only without
+overflow. The manual gives 128 bytes for the FIFO, and the chip held 132 in loopback.
+
+Tests for the RP2350 are in [`docs/experimental`](../experimental/README.md).
 
 ## What a proof would have caught here
 
@@ -129,7 +161,7 @@ From the history of this repository, and one new finding:
 | `putc` looked for room, then wrote; another task could come between (`ba5ff2a`) | Yes |
 | Two faults at once stopped an innocent task (`77d0408`) | Only with pending faults in the model |
 | The NVIC priority was written as a byte; the RP2350 allows only words | Only if the model has access widths |
-| Swapped PMP bits, wrong register block, fetch at an edge | No. The model itself was wrong |
+| Swapped PMP bits, wrong register block, fetch at an edge, FIFO after an overflow | No. The model itself was wrong |
 
 ## What others have done
 
@@ -204,8 +236,8 @@ is not yet a woken task. Both points are in the text above or in the plan.
 
 ## Not checked
 
-- Case 1 on a chip, and whether the PMP of the ESP32-C6 does the same at an edge.
+- Case 1 on an RP2350.
 - Case 2 on another revision, or with another source of interrupts.
-- The UART model on either board. The tests are built, but have not run.
+- The UART model on the RP2350. The tests are built, but have not run.
 - The papers were read in part, for what the table says. Each entry was checked against the paper by
   a second reader.

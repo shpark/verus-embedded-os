@@ -10,7 +10,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Bytes that the receive FIFO holds.
+/// Bytes that the receive FIFO holds: 132 on the ESP32-C6 (measured), 32 on the RP2350 (manual).
 pub uninterp spec fn capacity() -> nat;
 
 /// What the device has done so far. The threshold of the interrupt is one byte.
@@ -21,7 +21,8 @@ pub ghost struct Device {
     pub taken: nat,
     /// The latched interrupt, before the enable bit.
     pub raw: bool,
-    /// Bytes lost because the FIFO was full.
+    /// Bytes that came when the FIFO was full. On the ESP32-C6 wrong bytes come out after
+    /// that, so the model promises nothing about their values.
     pub lost: nat,
 }
 
@@ -31,7 +32,9 @@ impl Device {
     }
 
     pub open spec fn wf(self) -> bool {
-        self.taken <= self.accepted.len()
+        self.taken <= self.accepted.len() && self.fifo().len() <= capacity()
+        // The register that counts them has eight bits.
+        && capacity() < 256
     }
 
     /// If a byte waits, an interrupt is pending, so that somebody will come for it.
@@ -74,6 +77,9 @@ pub tracked struct Uart {
 
 impl Uart {
     pub uninterp spec fn view(&self) -> Device;
+
+    /// The address of its registers. Whoever creates the token vouches for it.
+    pub uninterp spec fn base(&self) -> usize;
 }
 
 // TRUSTED: the three register accesses. `m` is the device at the access itself.
@@ -81,8 +87,10 @@ impl Uart {
 #[verifier::external_body]
 pub fn clear_interrupt(base: usize, Tracked(uart): Tracked<&mut Uart>)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         exists|m: Device| #[trigger] old(uart)@.runs_to(m) && (Device { raw: false, ..m }).runs_to(final(uart)@),
 {
     unsafe { ((base + 0x10) as *mut u32).write_volatile(1) }
@@ -91,8 +99,10 @@ pub fn clear_interrupt(base: usize, Tracked(uart): Tracked<&mut Uart>)
 #[verifier::external_body]
 pub fn waiting(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (n: u32)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         exists|m: Device| #[trigger] old(uart)@.runs_to(m) && n == m.fifo().len() && m.runs_to(final(uart)@),
 {
     unsafe { ((base + 0x1c) as *const u32).read_volatile() & 0xff }
@@ -101,11 +111,13 @@ pub fn waiting(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (n: u32)
 #[verifier::external_body]
 pub fn take(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (byte: u8)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
         old(uart)@.fifo().len() > 0,
     ensures
+        final(uart).base() == base,
         exists|m: Device, after: Device| #[trigger]
-            old(uart)@.runs_to(m) && byte == m.fifo()[0] && #[trigger] taken_from(m, after) && after.runs_to(final(uart)@),
+            old(uart)@.runs_to(m) && (m.lost == 0 ==> byte == m.fifo()[0]) && #[trigger] taken_from(m, after) && after.runs_to(final(uart)@),
 {
     unsafe { (base as *const u32).read_volatile() as u8 }
 }
@@ -113,13 +125,19 @@ pub fn take(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (byte: u8)
 /// `uart::read` of the ESP32-C6 port. Nothing about the interrupt is required.
 pub fn read(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (byte: Option<u8>)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         final(uart)@.wf(),
+        final(uart)@.lost >= old(uart)@.lost,
         old(uart)@.accepted.is_prefix_of(final(uart)@.accepted),
         match byte {
-            // The oldest byte that was not yet taken.
-            Some(b) => final(uart)@.taken == old(uart)@.taken + 1 && b == final(uart)@.accepted[old(uart)@.taken as int],
+            // The oldest byte that was not yet taken, unless the FIFO has overflowed.
+            Some(b) => {
+                &&& final(uart)@.taken == old(uart)@.taken + 1
+                &&& final(uart)@.lost == 0 ==> b == final(uart)@.accepted[old(uart)@.taken as int]
+            },
             // The handler may leave: whatever came since then interrupts again.
             None => {
                 &&& final(uart)@.taken == old(uart)@.taken
@@ -135,19 +153,21 @@ pub fn read(base: usize, Tracked(uart): Tracked<&mut Uart>) -> (byte: Option<u8>
     Some(take(base, Tracked(uart)))
 }
 
-/// The interrupt handler: every byte goes to `sink`, in order.
+/// The interrupt handler: every byte goes to `sink`, in order, if the FIFO never overflowed.
 /// Partial correctness: a sender faster than this loop keeps it here for ever.
 #[verifier::exec_allows_no_decreases_clause]
 pub fn drain(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         final(uart)@.wf(),
         final(uart)@.no_lost_wakeup(),
         final(uart)@.no_false_alarm(),
         old(uart)@.accepted.is_prefix_of(final(uart)@.accepted),
         final(uart)@.taken >= old(uart)@.taken,
-        final(sink)@ == old(sink)@ + final(uart)@.accepted.subrange(old(uart)@.taken as int, final(uart)@.taken as int),
+        final(uart)@.lost == 0 ==> final(sink)@ == old(sink)@ + final(uart)@.accepted.subrange(old(uart)@.taken as int, final(uart)@.taken as int),
 {
     let ghost start = uart@;
     let ghost before = sink@;
@@ -156,11 +176,12 @@ pub fn drain(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>)
     }
     while let Some(byte) = read(base, Tracked(uart))
         invariant
+            uart.base() == base,
             uart@.wf(),
             start.wf(),
             start.accepted.is_prefix_of(uart@.accepted),
             uart@.taken >= start.taken,
-            sink@ == before + uart@.accepted.subrange(start.taken as int, uart@.taken as int),
+            uart@.lost == 0 ==> sink@ == before + uart@.accepted.subrange(start.taken as int, uart@.taken as int),
         ensures
             uart@.no_lost_wakeup(),
             uart@.no_false_alarm(),
@@ -168,7 +189,9 @@ pub fn drain(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>)
         let ghost was = sink@;
         sink.push(byte);
         proof {
-            assert(sink@ =~= before + uart@.accepted.subrange(start.taken as int, uart@.taken as int));
+            if uart@.lost == 0 {
+                assert(sink@ =~= before + uart@.accepted.subrange(start.taken as int, uart@.taken as int));
+            }
         }
     }
 }
@@ -177,13 +200,15 @@ pub fn drain(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>)
 /// may wait without an interrupt, and the caller must see to it that this runs again.
 pub fn drain_at_most(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut Vec<u8>, limit: usize) -> (done: bool)
     requires
+        base == old(uart).base(),
         old(uart)@.wf(),
     ensures
+        final(uart).base() == base,
         final(uart)@.wf(),
         done ==> final(uart)@.no_lost_wakeup() && final(uart)@.no_false_alarm(),
         old(uart)@.accepted.is_prefix_of(final(uart)@.accepted),
         old(uart)@.taken <= final(uart)@.taken <= old(uart)@.taken + limit,
-        final(sink)@ == old(sink)@ + final(uart)@.accepted.subrange(old(uart)@.taken as int, final(uart)@.taken as int),
+        final(uart)@.lost == 0 ==> final(sink)@ == old(sink)@ + final(uart)@.accepted.subrange(old(uart)@.taken as int, final(uart)@.taken as int),
 {
     let ghost start = uart@;
     let ghost before = sink@;
@@ -196,18 +221,21 @@ pub fn drain_at_most(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut 
             left <= limit,
             start == old(uart)@,
             before == old(sink)@,
+            uart.base() == base,
             uart@.wf(),
             start.wf(),
             start.accepted.is_prefix_of(uart@.accepted),
             start.taken <= uart@.taken <= start.taken + (limit - left),
-            sink@ == before + uart@.accepted.subrange(start.taken as int, uart@.taken as int),
+            uart@.lost == 0 ==> sink@ == before + uart@.accepted.subrange(start.taken as int, uart@.taken as int),
         decreases left,
     {
         match read(base, Tracked(uart)) {
             Some(byte) => {
                 sink.push(byte);
                 proof {
-                    assert(sink@ =~= before + uart@.accepted.subrange(start.taken as int, uart@.taken as int));
+                    if uart@.lost == 0 {
+                        assert(sink@ =~= before + uart@.accepted.subrange(start.taken as int, uart@.taken as int));
+                    }
                 }
             },
             None => return true,
@@ -220,6 +248,8 @@ pub fn drain_at_most(base: usize, Tracked(uart): Tracked<&mut Uart>, sink: &mut 
 /// The usual mistake, "empty the FIFO, then clear the interrupt", is not merely hard
 /// to prove. In the model a byte can arrive in between, and then waits unannounced.
 pub proof fn clearing_last_can_lose_a_wakeup()
+    requires
+        0 < capacity() < 256,
     ensures
         exists|empty: Device, arrived: Device|
             #![trigger empty.runs_to(arrived)]

@@ -1,0 +1,27 @@
+probe esp32c6
+idle: raw=0 waiting=0
+one byte, threshold 1: raw=1 waiting=1
+cleared while it waits: raw=1, 1 ms later raw=1 waiting=1
+another byte: raw=1 waiting=2
+both taken, not cleared: raw=1 waiting=0
+cleared when empty: raw=0 waiting=0
+empty, then clear: saw 0, left with raw=1 waiting=1
+threshold 2, 1 sent: raw=0 waiting=1
+threshold 2, 2 sent: raw=1 waiting=2
+threshold 2, 3 sent: raw=1 waiting=3
+127 sent, none taken: waiting=127 overflow=0; got 127, wrong 0, the first at 0: 0; then sent 238, got 238
+128 sent, none taken: waiting=128 overflow=0; got 128, wrong 0, the first at 0: 0; then sent 238, got 238
+129 sent, none taken: waiting=129 overflow=0; got 129, wrong 0, the first at 0: 0; then sent 238, got 238
+132 sent, none taken: waiting=132 overflow=0; got 132, wrong 0, the first at 0: 0; then sent 238, got 238
+133 sent, none taken: waiting=132 overflow=1; got 132, wrong 1, the first at 4: 132; then sent 238, got 132
+200 sent, none taken: waiting=132 overflow=1; got 132, wrong 68, the first at 4: 132; then sent 238, got 132
+random: 100000 rounds, 40457 bytes. Violations: arrival without interrupt 0, lowered by itself 0, from nothing 0, order 0, count 0
+random: left open by the model: after a clear with bytes waiting, back 10926, not back 0; after the last byte is taken, stays 4999, falls 0
+interrupt, round 1: INTPRI 0x0, PLIC_MX 0x80000009, PLIC_MX 0x80000009, INTPRI 0x0 (0: none)
+interrupt, round 2: INTPRI 0x0, PLIC_MX 0x80000009, PLIC_MX 0x80000009, INTPRI 0x0 (0: none)
+fetch, 2 before code: 16-bit cause 1, 32-bit cause 1
+fetch, start of code: 16-bit cause 3, 32-bit cause 3
+fetch, last 2 of code: 16-bit cause 3, 32-bit cause 1
+fetch, stack: 16-bit cause 1, 32-bit cause 1
+
+verus-kernel: exit 0

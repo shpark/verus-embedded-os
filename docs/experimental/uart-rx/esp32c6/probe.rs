@@ -168,19 +168,28 @@ fn questions() {
         say!("threshold 2, {n} sent: raw={} waiting={}", raw(), waiting());
     }
 
-    setup(1);
-    for n in 0..133u32 {
-        send(n as u8);
+    for total in [127u32, 128, 129, 132, 133, 200] {
+        setup(1);
+        for n in 0..total {
+            send(n as u8);
+        }
+        let (held, over) = (waiting(), get(RAW) >> 4 & 1);
+        let (mut count, mut wrong, mut first_wrong, mut value) = (0u32, 0, 0, 0);
+        while waiting() != 0 && count < 300 {
+            let b = take();
+            if b != count as u8 {
+                if wrong == 0 {
+                    (first_wrong, value) = (count, b);
+                }
+                wrong += 1;
+            }
+            count += 1;
+        }
+        // After that, does the next byte come out right?
+        send(0xEE);
+        let next = if waiting() != 0 { take() } else { 0 };
+        say!("{total} sent, none taken: waiting={held} overflow={over}; got {count}, wrong {wrong}, the first at {first_wrong}: {value}; then sent 238, got {next}");
     }
-    let (held, over) = (waiting(), get(RAW) >> 4 & 1);
-    let first = take();
-    let mut last = first;
-    let mut count = 1;
-    while waiting() != 0 {
-        last = take();
-        count += 1;
-    }
-    say!("133 sent, none taken: waiting={held} overflow={over}, got {count}: first {first}, last {last}");
 }
 
 /// Random operations, each checked against the clauses of the model.
@@ -189,19 +198,21 @@ fn conformance(rounds: u32) {
     let (mut seed, mut sent, mut taken) = (0x2545_F491u32, 0u32, 0u32);
     let (mut arrive, mut drops, mut alarm, mut order, mut count) = (0, 0, 0, 0, 0);
     let (mut back, mut back_not, mut empty_stays, mut empty_falls) = (0, 0, 0, 0);
-    for _ in 0..rounds {
+    for round in 0..rounds {
+        // Mostly near empty, where the interrupt matters. One phase in eight fills the FIFO.
+        let sends = if round / 256 % 8 == 7 { 5 } else { 3 };
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
         let before = raw();
         let held = sent - taken;
-        match seed >> 8 & 3 {
-            0 | 1 if held < 100 => {
+        match seed >> 8 & 7 {
+            k if k < sends && held < 100 => {
                 send(sent as u8);
                 sent += 1;
                 arrive += (raw() == 0) as u32; // an arrival raises it
             }
-            2 if held > 0 => {
+            5 | 6 | 3 | 4 if held > 0 => {
                 order += (take() != taken as u8) as u32; // oldest first
                 taken += 1;
                 pause(20);
@@ -211,7 +222,7 @@ fn conformance(rounds: u32) {
                     drops += (before == 1 && raw() == 0) as u32; // only the last byte may lower it
                 }
             }
-            3 => {
+            7 => {
                 clear();
                 pause(20);
                 if held > 0 {
