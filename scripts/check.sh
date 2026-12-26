@@ -26,6 +26,7 @@ firmware() {
     out=$(scripts/run-qemu.sh target/riscv32imac-unknown-none-elf/debug/firmware) || { echo "$out"; echo "FAIL: QEMU"; return 1; }
     echo "$out"
     grep -q 'verus-kernel: boot ok' <<<"$out" || { echo "FAIL: no boot message"; return 1; }
+    grep -q 'verus-kernel: context switch ok' <<<"$out" || { echo "FAIL: context switch self-test"; return 1; }
 }
 
 logs=$(mktemp -d); trap 'rm -rf "$logs"' EXIT

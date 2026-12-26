@@ -26,7 +26,7 @@ _start:
 3:  wfi
     j 3b
 
-    # Placeholder until real trap handling lands: report failure to QEMU.
+    # Used until trap::start installs trap_entry: report failure to QEMU.
     .balign 4
 early_trap:
     li t0, 0x100000

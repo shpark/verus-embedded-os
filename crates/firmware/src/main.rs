@@ -4,6 +4,9 @@
 
 mod boot;
 mod qemu;
+mod selftest;
+mod tasks;
+mod trap;
 mod uart;
 
 use core::fmt::Write;
@@ -15,7 +18,8 @@ extern "C" fn kmain() -> ! {
         uart::Uart,
         "verus-kernel: boot ok (tasks={MAX_TASKS}, priorities={NUM_PRIORITIES})"
     );
-    qemu::exit(0)
+    // SAFETY: boot code, called once with interrupts off.
+    unsafe { selftest::run() }
 }
 
 #[panic_handler]
