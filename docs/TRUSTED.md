@@ -57,7 +57,10 @@ Not covered:
 - Side channels, and registers of the CPU that a chip leaves open to tasks. On the ESP32-C6
   these are performance counters, two registers for pins, and those of user-level interrupts,
   which the kernel keeps off. Tasks can pass values to each other through them.
-- Instructions at the edge of the code region on Hazard3, the RISC-V core of the RP2350. By its source, it
-  lets a task execute, but not read, the 2 bytes before that region. Keep kernel memory away from there.
+- 2-byte instructions at the edges of the code region on Hazard3, the RISC-V core of the RP2350,
+  where the chip differs from `Pmp::allows`. Both effects were measured on it. A task can execute,
+  but not read, the 2 bytes before the region: keep kernel memory away from there. And an
+  instruction in the last 2 bytes can count as a fault if the stack of the task comes
+  right after: keep stacks away from there. `link/pico2.ld` does both.
 - Deadlock. A task cannot wait for itself, but tasks that lock mutexes in a
   cycle wait forever.
