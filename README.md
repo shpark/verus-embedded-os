@@ -38,7 +38,7 @@ To repeat them, see [On a board](tests/qemu/README.md#on-a-board).
 
     scripts/install-verus.sh     # pinned Verus and Rust toolchain (x86-64 Linux)
     scripts/check.sh             # verify, build, and run all tests in QEMU
-    . scripts/env.sh
+    . scripts/env.sh             # in fish: source scripts/env.fish
     scripts/mutants.py           # check that the proofs reject planted bugs
     scripts/firmware-mutants.py  # and that the tests do
 
