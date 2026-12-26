@@ -1,0 +1,7 @@
+/* Raspberry Pi Pico 2, all in RAM: `picotool load -x` starts it and leaves flash alone.
+ * The boot ROM searches RAM from the first address that was loaded. */
+MEMORY { RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 520K }
+REGION_ALIAS(CODE, RAM)
+REGION_ALIAS(CONST, RAM)
+REGION_ALIAS(LOAD, RAM)
+INCLUDE sections.ld

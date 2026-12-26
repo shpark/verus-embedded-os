@@ -1,7 +1,7 @@
 //! Selects the board: the feature of the same name, or else the QEMU machine for the target.
 
 /// Boards on which hardware the kernel runs, and the architectures they have.
-const BOARDS: &[(&str, &[&str])] = &[];
+const BOARDS: &[(&str, &[&str])] = &[("pico2", &["arm", "riscv32"])];
 
 fn main() {
     let var = |name: &str| std::env::var(name).unwrap_or_default();
@@ -23,6 +23,7 @@ fn main() {
     println!("cargo:rustc-cfg=board=\"{board}\"");
     let dir = var("CARGO_MANIFEST_DIR");
     println!("cargo:rustc-link-arg-bins=-L{dir}/link");
-    println!("cargo:rustc-link-arg-bins=-T{dir}/link/{board}.ld");
+    let script = if var("CARGO_FEATURE_PICO2_FLASH").is_empty() { board } else { "pico2_flash" };
+    println!("cargo:rustc-link-arg-bins=-T{dir}/link/{script}.ld");
     println!("cargo:rerun-if-changed=link");
 }

@@ -24,5 +24,6 @@ pub const TICK_HZ: u64 = 1000;
 #[cfg_attr(board = "qemu_virt_riscv", path = "qemu_virt_riscv.rs")]
 #[cfg_attr(board = "qemu_virt_arm64", path = "qemu_virt_arm64.rs")]
 #[cfg_attr(board = "qemu_mps2_an505", path = "qemu_mps2_an505.rs")]
+#[cfg_attr(board = "pico2", path = "pico2.rs")]
 mod machine;
 pub use machine::*;

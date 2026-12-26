@@ -11,8 +11,15 @@ test = false
 doctest = false
 bench = false
 
+[[bin]]
+name = "isolation_pico2"
+required-features = ["pico2"]
+
 [dependencies]
 kernel-core = { path = "../kernel-core" }
 
 # One feature for each board that is not a QEMU machine. At most one can be on.
 [features]
+pico2 = []
+# The Pico 2 again, but the image runs from flash instead of RAM.
+pico2-flash = ["pico2"]
