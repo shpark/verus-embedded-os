@@ -83,6 +83,8 @@ MUTANTS = {
     "unchecked-stacks": ("memory.rs", "\n            && self.kernel.apart(self.stacks)", ""),
     "empty-kernel": ("memory.rs", "self.contexts.start < self.contexts.end && self.contexts.end\n            <= self.kernel.end && self.contexts.start % 16", "self.contexts.start % 16"),
     "misaligned-contexts": ("memory.rs", "\n            <= self.kernel.end && self.contexts.start % 16 == 0", "\n            <= self.kernel.end"),
+    "spec-mpu-any-match": ("protect.rs", "#[trigger] words[i].matches(a) && words[i].allows(how)\n}", "(#[trigger] words[i].matches(a) || words[i].allows(how))\n}"),
+    "spec-forgotten-neighbours": ("memory.rs", "0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a) ==> !l.task_can_read(task, a) && !l.task_can_write(", "0 <= other < task && #[trigger] l.stack_spec(other).has(a) ==> !l.task_can_read(task, a) && !l.task_can_write("),
     "phantom-result": ("dispatcher.rs", "owed: [false; MAX_TASKS] }, first)", "owed: [false, first.index != 1, false, false, false, false, false, false] }, first)"),
     "result-not-owed": ("dispatcher.rs", "!matches!(event, Event::Yield | Event::Sleep(_) | Event::Stop)", "!matches!(event, Event::Yield | Event::Sleep(_) | Event::Stop | Event::Lock(..))"),
     "result-twice": ("dispatcher.rs", "        self.owed[task.index] = false;\n", ""),

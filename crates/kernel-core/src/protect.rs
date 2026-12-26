@@ -2,6 +2,8 @@
 //! and what the hardware makes of them. The `open spec` functions about
 //! hardware are trusted: compare them with the manuals.
 use crate::memory::*;
+#[cfg(verus_keep_ghost)]
+use crate::types::MAX_TASKS;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::*;
@@ -328,6 +330,85 @@ pub fn mpu(range: Range, access: Access) -> (r: MpuRegion)
     assert(6u32 & 2 == 2 && 6u32 & 6 == 6 && 6u32 & 3 == 2 && 7u32 & 2 == 2 && 7u32 & 6 == 6 && 7u32 & 3 == 3 && 3u32 & 2 == 2 && 3u32 & 6
         == 2 && 3u32 & 3 == 3) by (bit_vector);
     MpuRegion { rbar, rlar }
+}
+
+/// What unprivileged code may do with these regions on. Without a match it may do
+/// nothing; the rest of the default memory map is for privileged code only.
+pub open spec fn mpu_allows(words: Seq<MpuRegion>, a: int, how: Use) -> bool {
+    exists|i: int| 0 <= i < words.len() && #[trigger] words[i].matches(a) && words[i].allows(how)
+}
+
+// From registers to isolation
+
+/// What a task may do is defined twice: by `granted` here, and by `task_can_read`,
+/// `task_can_write` and `task_can_execute` in `memory`. Both definitions agree.
+pub proof fn rights_definitions_agree(l: Layout, task: int, a: int, how: Use)
+    ensures
+        granted(l.regions_spec(task), a, how) == match how {
+            Use::Read => l.task_can_read(task, a),
+            Use::Write => l.task_can_write(task, a),
+            Use::Execute => l.task_can_execute(task, a),
+        },
+{
+    let regions = l.regions_spec(task);
+    if granted(regions, a, how) {
+        let i = choose|i: int| 0 <= i < regions.len() && (#[trigger] regions[i]).0.has(a) && permits(regions[i].1, how);
+        assert(l.regions_spec(task)[i].0.has(a));
+    }
+}
+
+/// `a` is in the kernel's memory or in the stack of another task.
+pub open spec fn off_limits(l: Layout, task: int, a: int) -> bool {
+    l.kernel.has(a) || exists|other: int| 0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a)
+}
+
+proof fn lemma_nothing_granted(l: Layout, task: int, a: int, how: Use)
+    requires
+        l.wf(),
+        0 <= task < MAX_TASKS,
+        off_limits(l, task, a),
+    ensures
+        !granted(l.regions_spec(task), a, how),
+{
+    tasks_are_isolated(l, task, a);
+    rights_definitions_agree(l, task, a, how);
+    // What may be executed may be read.
+    rights_definitions_agree(l, task, a, Use::Read);
+}
+
+/// With the PMP entries of its regions, a task can do nothing at all with the
+/// kernel's memory or the stack of another task. The last condition is what `pmp`
+/// guarantees.
+pub proof fn pmp_isolates(l: Layout, task: int, r: Pmp, bits: PmpBits, a: int, how: Use)
+    requires
+        l.wf(),
+        0 <= task < MAX_TASKS,
+        off_limits(l, task, a),
+        forall|x: int, u: Use| #[trigger] r.allows(bits, x, u) == granted(l.regions_spec(task), x, u),
+    ensures
+        !r.allows(bits, a, how),
+{
+    lemma_nothing_granted(l, task, a, how);
+}
+
+/// The same for the MPU, with one region for each of the task's. The last
+/// two conditions are what `mpu` guarantees for each.
+pub proof fn mpu_isolates(l: Layout, task: int, words: Seq<MpuRegion>, a: int, how: Use)
+    requires
+        l.wf(),
+        0 <= task < MAX_TASKS,
+        off_limits(l, task, a),
+        words.len() == 4,
+        forall|i: int, x: int| 0 <= i < 4 ==> (#[trigger] words[i].matches(x) <==> l.regions_spec(task)[i].0.has(x)),
+        forall|i: int, u: Use| 0 <= i < 4 ==> (#[trigger] words[i].allows(u) <==> permits(l.regions_spec(task)[i].1, u)),
+    ensures
+        !mpu_allows(words, a, how),
+{
+    lemma_nothing_granted(l, task, a, how);
+    if mpu_allows(words, a, how) {
+        let i = choose|i: int| 0 <= i < words.len() && #[trigger] words[i].matches(a) && words[i].allows(how);
+        assert(l.regions_spec(task)[i].0.has(a));
+    }
 }
 
 } // verus!
