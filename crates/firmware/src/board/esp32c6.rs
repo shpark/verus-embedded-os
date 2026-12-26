@@ -1,0 +1,266 @@
+//! ESP32-C6: UART0, SYSTIMER, and the interrupt matrix. The ROM loads the image and
+//! leaves the pins of UART0 as they are at reset. All clocks used here come from the
+//! 40 MHz crystal, so the speed of the CPU does not matter.
+use core::arch::asm;
+
+const PCR: usize = 0x6009_6000; // clocks and resets
+const CLOCK_ENABLE: u32 = 1;
+const RESET: u32 = 1 << 1;
+
+/// The interrupt controller. The chip has a second guard for the other devices, which
+/// drops writes from U-mode without a trap, but only the PMP keeps tasks away from this.
+pub const DEVICE: usize = irq::CONTROLLER;
+pub const FAULT_ADDRESS: bool = true;
+
+pub mod pmp {
+    pub const READ_WRITE_EXECUTE: [u8; 3] = [1, 2, 4];
+    /// The chip has no fixed entries, but some boot loaders lock theirs.
+    pub const DENY_REST: bool = true;
+}
+
+unsafe fn get(address: usize) -> u32 {
+    (address as *const u32).read_volatile()
+}
+
+unsafe fn set(address: usize, value: u32) {
+    (address as *mut u32).write_volatile(value);
+}
+
+/// Assume nothing about what ran before: the ROM alone, or also a boot loader.
+pub fn init() {
+    // SAFETY: called once, with interrupts off.
+    unsafe {
+        stop_watchdogs();
+        // By reset, some interrupts go to handlers in U-mode, which tasks can set.
+        asm!("csrw mideleg, zero", "csrw mie, zero");
+        // Attributes of memory (PMA) also bind the kernel. Turn all 16 entries off.
+        asm!(".set n, 0", ".rept 16", "csrw 0xbc0 + n, zero", ".set n, n + 1", ".endr");
+        irq::init();
+        uart::init();
+    }
+}
+
+unsafe fn stop_watchdogs() {
+    const TIMER_GROUPS: [usize; 2] = [0x6000_8000, 0x6000_9000];
+    const LP_WDT: usize = 0x600B_1C00;
+    /// Allows writes to the registers of a watchdog. Any other value forbids them.
+    const KEY: u32 = 0x50D8_3AA1;
+    const CONFIG_UPDATE: u32 = 1 << 22;
+    const SUPER_AUTO_FEED: u32 = 1 << 18;
+
+    for group in TIMER_GROUPS {
+        set(group + 0x64, KEY);
+        set(group + 0x48, 0);
+        set(group + 0x48, CONFIG_UPDATE);
+        set(group + 0x64, 0);
+    }
+    set(LP_WDT + 0x18, KEY);
+    set(LP_WDT, 0);
+    set(LP_WDT + 0x18, 0);
+    // The super watchdog cannot be relied on to stop, so the hardware feeds it.
+    set(LP_WDT + 0x20, KEY);
+    set(LP_WDT + 0x1C, get(LP_WDT + 0x1C) | SUPER_AUTO_FEED);
+    set(LP_WDT + 0x20, 0);
+}
+
+pub fn putc(b: u8) -> bool {
+    // SAFETY: fixed, always-mapped UART registers.
+    unsafe {
+        let room = uart::unsent() < uart::FIFO_SIZE;
+        if room {
+            set(uart::FIFO, b as u32);
+        }
+        room
+    }
+}
+
+/// Report the exit code to `scripts/run-board.py` and stop.
+pub fn exit(code: u16) -> ! {
+    crate::arch::mask_interrupts();
+    crate::println!("\nverus-kernel: exit {code}");
+    // SAFETY: only reads UART registers.
+    unsafe { uart::flush() };
+    loop {
+        crate::arch::wait_for_interrupt();
+    }
+}
+
+/// After a fault while reporting a fault.
+#[no_mangle]
+extern "C" fn board_abort() -> ! {
+    exit(2)
+}
+
+/// UART0, and receiving on it by interrupt.
+pub mod uart {
+    use super::*;
+    pub(super) const FIFO: usize = 0x6000_0000;
+    const INT_ENABLE: usize = FIFO + 0x0C;
+    const INT_CLEAR: usize = FIFO + 0x10;
+    const CLOCK_DIVIDER: usize = FIFO + 0x14;
+    const STATUS: usize = FIFO + 0x1C;
+    const CONF0: usize = FIFO + 0x20;
+    const CONF1: usize = FIFO + 0x24;
+    const STATE: usize = FIFO + 0x70;
+    const UPDATE: usize = FIFO + 0x98;
+    const PCR_CONF: usize = PCR;
+    const PCR_CLOCK: usize = PCR + 0x04;
+    const PCR_CLOCK_CRYSTAL: u32 = 1 << 22 | 3 << 20;
+
+    const CRYSTAL_HZ: u32 = 40_000_000;
+    const BAUD: u32 = 115_200;
+    /// In sixteenths, rounded. The register has the fraction apart, from bit 20 on.
+    const DIVIDER: u32 = (CRYSTAL_HZ * 16 + BAUD / 2) / BAUD;
+    const CONF0_8N1: u32 = 0b11 << 2 | 1 << 4;
+    const CONF0_FIFO_CLOCK: u32 = 1 << 20;
+    /// The interrupt for this many bytes received. The threshold is in CONF1.
+    const INT_RX: u32 = 1;
+    pub(super) const FIFO_SIZE: u32 = 128;
+    const SOURCE: usize = 43;
+    pub const RX_IRQ: usize = 10;
+
+    pub(super) unsafe fn unsent() -> u32 {
+        get(STATUS) >> 16 & 0xff
+    }
+
+    /// Wait until the last bit has left.
+    pub(super) unsafe fn flush() {
+        while unsent() != 0 || get(STATE) >> 4 & 0xf != 0 {
+            core::hint::spin_loop();
+        }
+    }
+
+    pub(super) unsafe fn init() {
+        flush(); // what the ROM has to say
+        set(PCR_CLOCK, PCR_CLOCK_CRYSTAL);
+        set(PCR_CONF, CLOCK_ENABLE | RESET);
+        set(PCR_CONF, CLOCK_ENABLE);
+        set(CLOCK_DIVIDER, DIVIDER / 16 | (DIVIDER % 16) << 20);
+        set(CONF0, CONF0_8N1 | CONF0_FIFO_CLOCK);
+        set(CONF1, 1);
+        set(UPDATE, 1);
+        while get(UPDATE) != 0 {}
+    }
+
+    /// Interrupt on `RX_IRQ` while there is a byte to `read`.
+    pub fn listen() {
+        // SAFETY: fixed, always-mapped UART registers.
+        unsafe {
+            irq::route(SOURCE, RX_IRQ);
+            set(INT_ENABLE, INT_RX);
+        }
+    }
+
+    pub fn read() -> Option<u8> {
+        // SAFETY: as above. The interrupt is cleared before looking, so that of a
+        // byte that comes afterwards is not cleared with it.
+        unsafe {
+            set(INT_CLEAR, INT_RX);
+            (get(STATUS) & 0xff != 0).then(|| get(FIFO) as u8)
+        }
+    }
+}
+
+pub mod irq {
+    //! The matrix routes each source to a line of the CPU, whose number is the cause of
+    //! the trap. The manual describes the line registers at 0x600C5000, but those have no
+    //! effect (tried on revision v0.1). These do, and Espressif's own software uses them.
+    //! Lines 0, 3, 4 and 7 belong to a timer in the CPU, which is not used. The ROM
+    //! uses 1 and 5, so the lines below are others.
+    use super::*;
+    const MATRIX: usize = 0x6001_0000;
+    const SOURCES: usize = 77;
+    pub(super) const CONTROLLER: usize = 0x2000_1000;
+    const ENABLE: usize = CONTROLLER;
+    const EDGE: usize = CONTROLLER + 0x04;
+    const PRIORITY: usize = CONTROLLER + 0x10;
+    const THRESHOLD: usize = CONTROLLER + 0x90;
+
+    pub(super) unsafe fn init() {
+        set(ENABLE, 0);
+        set(EDGE, 0);
+        set(THRESHOLD, 1);
+        for source in 0..SOURCES {
+            route(source, 0);
+        }
+    }
+
+    /// Let `source` raise `line`. Line 0 stands for none.
+    pub(super) unsafe fn route(source: usize, line: usize) {
+        set(MATRIX + 4 * source, line as u32);
+    }
+
+    /// # Safety
+    /// Call only before the first task runs, with interrupts off.
+    pub unsafe fn enable(line: usize) {
+        assert!(matches!(line, 1 | 2 | 5 | 6 | 8..=31), "no interrupt line {line}");
+        set(PRIORITY + 4 * line, 1);
+        set(ENABLE, get(ENABLE) | 1 << line);
+        asm!("fence", "csrs mie, {}", in(reg) 1 << line);
+    }
+
+    /// The pending interrupt to handle, if there is one. Then call `complete`.
+    ///
+    /// # Safety
+    /// Call only from the interrupt handler.
+    pub unsafe fn claim(cause: usize) -> Option<usize> {
+        Some(cause)
+    }
+
+    /// The line falls when its device is served. Only wait for the writes to the device,
+    /// or it would interrupt once more.
+    ///
+    /// # Safety
+    /// `line` must come from `claim`, and its device must have been served.
+    pub unsafe fn complete(_line: usize) {
+        asm!("fence");
+    }
+}
+
+pub mod timer {
+    //! SYSTIMER, comparator 0 on counter 0. It repeats by itself, so ticks do not drift.
+    //! A tick that stays pending for a whole period absorbs the next one.
+    use super::*;
+    const SYSTIMER: usize = 0x6000_A000;
+    const CONF: usize = SYSTIMER;
+    const TARGET_CONF: usize = SYSTIMER + 0x34;
+    const TARGET_LOAD: usize = SYSTIMER + 0x50;
+    const INT_ENABLE: usize = SYSTIMER + 0x64;
+    const INT_RAW: usize = SYSTIMER + 0x68;
+    const INT_CLEAR: usize = SYSTIMER + 0x6C;
+    const PCR_CONF: usize = PCR + 0x54;
+    const PCR_CLOCK: usize = PCR + 0x58;
+    const PCR_CLOCK_CRYSTAL: u32 = 1 << 22;
+    const COUNTER_ENABLE: u32 = 1 << 30;
+    const TARGET_ENABLE: u32 = 1 << 24;
+    const PERIODIC: u32 = 1 << 30;
+    /// The crystal's clock, divided by 2.5.
+    const CLOCK_HZ: u64 = 16_000_000;
+    const PERIOD: u32 = (CLOCK_HZ / crate::board::TICK_HZ) as u32;
+    const SOURCE: usize = 57;
+    /// Below the lines of devices, so that it is served first.
+    pub const IRQ: usize = 9;
+
+    /// # Safety
+    /// Call once, with interrupts off.
+    pub unsafe fn start() {
+        set(PCR_CLOCK, PCR_CLOCK_CRYSTAL);
+        set(PCR_CONF, CLOCK_ENABLE | RESET);
+        set(PCR_CONF, CLOCK_ENABLE);
+        set(TARGET_CONF, PERIOD);
+        set(TARGET_LOAD, 1);
+        set(TARGET_CONF, PERIOD | PERIODIC);
+        set(CONF, COUNTER_ENABLE | TARGET_ENABLE);
+        set(INT_ENABLE, 1);
+        irq::route(SOURCE, IRQ);
+        irq::enable(IRQ);
+    }
+
+    /// # Safety
+    /// Call only from the timer interrupt.
+    pub unsafe fn ack() -> bool {
+        let due = get(INT_RAW) & 1 != 0;
+        set(INT_CLEAR, 1);
+        due
+    }
+}

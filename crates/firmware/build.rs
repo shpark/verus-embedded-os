@@ -1,7 +1,7 @@
 //! Selects the board: the feature of the same name, or else the QEMU machine for the target.
 
 /// Boards on which hardware the kernel runs, and the architectures they have.
-const BOARDS: &[(&str, &[&str])] = &[];
+const BOARDS: &[(&str, &[&str])] = &[("esp32c6", &["riscv32"])];
 
 fn main() {
     let var = |name: &str| std::env::var(name).unwrap_or_default();

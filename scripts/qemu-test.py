@@ -310,6 +310,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--elf", type=Path, help="Run this ELF for every selected scenario")
     parser.add_argument("--scenario", action="append", dest="scenarios")
     parser.add_argument("--timeout", type=int, default=None)
+    parser.add_argument("--jobs", type=int, default=4, help="Scenarios at the same time; 1 for a board")
     parser.add_argument("--list", action="store_true", help="List available scenarios")
     parser.add_argument("--self-test", action="store_true", help="Run harness self-tests")
     args = parser.parse_args(argv)
@@ -345,7 +346,7 @@ def main(argv: list[str]) -> int:
             return 2
 
     # Mostly waiting for guest time, so a few at once are cheap.
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(args.jobs) as pool:
         results = list(
             pool.map(lambda j: run_scenario(j[0], j[1], args.runner, args.timeout), zip(selected, elfs))
         )
