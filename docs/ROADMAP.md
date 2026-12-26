@@ -72,7 +72,8 @@ The filters know levels, not tasks. They cannot separate one task from another.
 Today the kernel turns the watchdogs off, and a hang on the Pico 2 needs a hand on the BOOTSEL button.
 `exit` already restarts into BOOTSEL by the watchdog, with a boot type in its scratch registers [RP 5.2.4.1].
 Armed at boot and reloaded while the kernel is healthy, the same steps should end a hang too [?]. The
-longest limit is about 16 seconds [RP 12.9, `LOAD`]. On the ESP32-C6, a watchdog can interrupt first and
+longest limit is about 16 seconds [RP 12.9, `LOAD`]. With the console on USB, `init` can wait longer than
+that for a program to open it, so arm the watchdog afterwards, or reload it in that wait. On the ESP32-C6, a watchdog can interrupt first and
 reset later [C6 15.2.1].
 
 To decide: what counts as healthy. Reloading in the tick finds a stuck kernel, but not a stuck task.
