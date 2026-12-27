@@ -196,3 +196,50 @@ python -m esptool --chip esp32c6 -p $PORT -b 921600 write_flash 0 target/esp32c6
 
 This overwrites the boot loader and the partition table of the program that was there. To go
 back, use `write_flash 0 before.bin`. Keep that file to yourself: it can hold Wi-Fi passwords.
+
+## On Wokwi
+
+[Wokwi](https://wokwi.com) simulates the ESP32-C6 in a browser. **It does not enforce the PMP, so
+tasks are not isolated there.** Use it to see scheduling, timers and serial input, not to test
+protection or the LED.
+
+By hand, without an account: build as below, and make an image of the ELF file with `elf2image`, as for flash
+in [Blinky](#blinky). Open <https://wokwi.com/projects/new/esp32-c6>, replace the text of
+`diagram.json` with `scripts/wokwi-diagram.json`, press F1 in the editor, choose
+"Upload Firmware and Start Simulation...", and pick the `.bin` file. The ELF file itself does not start.
+
+`scripts/run-wokwi.mjs` does the same in a headless browser, and can take the place of QEMU. It
+needs Node, `playwright` with its Chromium, and a Python that has `esptool`; set `PLAYWRIGHT` and `PYTHON`
+if they are elsewhere. The image goes to a public site, so the build leaves your home directory out of it:
+
+```bash
+RUSTFLAGS="--remap-path-prefix=$HOME=/home" cargo build -p firmware --locked --features esp32c6 \
+    --target riscv32imac-unknown-none-elf --target-dir target/wokwi
+QEMU_TIMEOUT=20 scripts/run-wokwi.mjs target/wokwi/riscv32imac-unknown-none-elf/debug/blinky
+scripts/qemu-test.py --runner scripts/run-wokwi.mjs --jobs 1 --timeout 60 \
+    --elf-dir target/wokwi/riscv32imac-unknown-none-elf/debug --scenario blinky --scenario boot
+```
+
+`blinky` never ends, so the first of these runs ends with status 124. If the test suite
+has to kill the runner, as it always does with `blinky`, directories named `playwright*` stay in `$TMPDIR`.
+
+Wokwi is free only for personal, non-commercial use. Its terms also forbid automated systems that collect
+content from the service or may disrupt it. Read them before you use the script, keep the runs few, and do
+not put them in CI.
+
+Seen in December 2026, with an unchanged kernel:
+
+- Pass: `boot`, `preempt`, `sleep-wake`, `context-switch`, `blinky`, `ipc`, `mutex`, `stress`, `timeout`,
+  `interrupt`, `bad-stack`, `shared-stack`, `non-secure`, `philosophers`, `console-overrun`, `pin`.
+  Of these, `bad-stack` and `shared-stack` say nothing about protection here, and `blinky` is confirmed
+  only by its text.
+- The LED does not blink: in `blinky` it turns white and stays so. The cause is not known.
+- Fail: `isolation-a`, `isolation-b`, `isolation-c`, `overflow`, `two-faults`, `beacon`, `console`. Each needs
+  the PMP to stop a task. Its registers can be written and read back, so the check at the start of the kernel
+  passes, but no access is ever refused. The same scenarios pass in QEMU.
+- Tasks do run in U-mode: `wfi` and access to `mstatus` stop them.
+- `ebreak` does nothing, which `isolation-c` also notices. Unmapped addresses can be read and written without a trap.
+- The reset that follows a panic of the kernel does nothing, so the message is the last output. The
+  run ends by timeout.
+- The CPU runs about 8 million instructions per second. `latency` passes only in a release build, and its
+  times say nothing about the chip.
