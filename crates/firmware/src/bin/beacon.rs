@@ -14,8 +14,8 @@ use firmware::{board, println, tasks};
 /// The whole run takes 56 dots, and the scripts stop it after 10 seconds: above 150, set
 /// `QEMU_TIMEOUT` to more seconds, for a board too.
 const DOT: u32 = 50;
-/// How long to wait for a sign of life. The longer letter, B, takes 12 dots.
-const LIMIT: u32 = 16 * DOT;
+/// How many dots to wait for a sign of life. The longer letter, B, takes 12.
+const LIMIT: u32 = 16;
 /// How many each transmitter sends: a real beacon would go on.
 const LETTERS: u32 = 2;
 
@@ -60,13 +60,20 @@ extern "C" fn standby() -> ! {
     }
 }
 
+/// Wait dot by dot, as the transmitters send. If the whole machine stalls, as QEMU does on a busy
+/// computer, the missed ticks come all at once and no task gets to run between them. One long wait
+/// would run out then, but this way the monitor loses a dot at most.
+fn alive() -> bool {
+    (0..LIMIT).any(|_| ALIVE.take_within(DOT).is_ok())
+}
+
 extern "C" fn monitor() -> ! {
-    while ALIVE.take_within(LIMIT).is_ok() {}
+    while alive() {}
     println!("beacon: main is silent, standby takes over");
     tasks::led(false);
     TAKE_OVER.give().unwrap();
     for _ in 0..LETTERS {
-        if ALIVE.take_within(LIMIT).is_err() {
+        if !alive() {
             println!("beacon: no transmitter left");
             tasks::shutdown(1);
         }
