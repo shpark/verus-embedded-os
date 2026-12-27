@@ -13,7 +13,17 @@ pub mod uart;
 #[cfg(feature = "pico2-usb")]
 #[path = "pico2_usb.rs"]
 pub mod uart;
-pub use uart::putc;
+
+/// Without a console yet, drop the byte: a crash may come first.
+pub fn putc(byte: u8) -> bool {
+    !console_runs() || uart::putc(byte)
+}
+
+/// While UART0 is in reset, to read its registers is a fault. The USB console knows by itself.
+fn console_runs() -> bool {
+    // SAFETY: only reads.
+    cfg!(feature = "pico2-usb") || unsafe { (RESETS_DONE as *const u32).read_volatile() } & RESET_UART0 != 0
+}
 
 #[cfg(target_arch = "arm")]
 #[path = "nvic.rs"]
@@ -121,6 +131,8 @@ const NOT_FOR_NON_SECURE: u32 = 0xfc;
 const WATCHDOG_CTRL: usize = 0x400D_8000;
 const WATCHDOG_ENABLE: u32 = 1 << 30;
 const WATCHDOG_LOAD: usize = 0x400D_8004;
+#[cfg(feature = "pico2-flash")]
+const WATCHDOG_SCRATCH0: usize = 0x400D_800C;
 const WATCHDOG_SCRATCH2: usize = 0x400D_8014;
 
 /// Control registers of tick generators, each followed by the length of its tick.
@@ -366,13 +378,40 @@ pub fn exit(code: u16) -> ! {
     const BOOTSEL: u32 = 2;
     // The task that ran last may not have finished its line.
     crate::println!("\nverus-kernel: exit {code}");
-    uart::flush();
+    restart([0, EXIT_CODE | code as u32, MAGIC, MAGIC ^ MAGIC.wrapping_neg(), BOOTSEL, MAGIC])
+}
+
+/// From flash, start again. Otherwise the image is only in RAM, which a restart erases.
+pub fn crash(code: u16) -> ! {
+    #[cfg(feature = "pico2-flash")]
+    // SAFETY: fixed register, which the boot ROM leaves alone.
+    unsafe {
+        let next = crate::crash::next((WATCHDOG_SCRATCH0 as *const u32).read_volatile());
+        write(WATCHDOG_SCRATCH0, next.unwrap_or(0));
+        if next.is_some() {
+            restart([0; 6]);
+        }
+    }
+    exit(code)
+}
+
+/// See `crash.rs`.
+#[cfg(feature = "pico2-flash")]
+pub fn forget_crashes() {
+    // SAFETY: as in `crash`.
+    unsafe { write(WATCHDOG_SCRATCH0, 0) };
+}
+
+/// By the watchdog, with these words for the boot ROM. All 0 stands for a normal start.
+fn restart(words: [u32; 6]) -> ! {
+    if console_runs() {
+        uart::flush();
+    }
     // SAFETY: fixed registers. These are the steps of `reboot` in the boot ROM.
     unsafe {
         write(WATCHDOG_CTRL, 0);
         write(PSM_WDSEL, PSM_ALL_BUT_PROC_COLD);
-        let restart = [0, EXIT_CODE | code as u32, MAGIC, MAGIC ^ MAGIC.wrapping_neg(), BOOTSEL, MAGIC];
-        for (i, value) in restart.into_iter().enumerate() {
+        for (i, value) in words.into_iter().enumerate() {
             write(WATCHDOG_SCRATCH2 + 4 * i, value);
         }
         start_ticks(TICKS_WATCHDOG); // not running yet after a fault early in `init`
@@ -435,7 +474,7 @@ mod hazard3 {
     /// After a fault while reporting a fault.
     #[no_mangle]
     extern "C" fn board_abort() -> ! {
-        super::exit(2)
+        super::crash(2)
     }
 
     pub mod irq {

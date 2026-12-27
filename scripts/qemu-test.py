@@ -4,7 +4,7 @@
 Runs a firmware ELF under scripts/run-qemu.sh (or a custom runner), captures
 serial output and guest exit status, enforces a timeout, and checks structured
 assertions (exit code, required/forbidden patterns, strict ordered sequences
-for preemption traces, and match counts).
+for preemption traces, and match counts). An image that never ends is watched instead.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -20,9 +21,9 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -48,6 +49,12 @@ class Scenario:
     ordered_patterns: list[str] = field(default_factory=list)
     min_matches: dict[str, int] = field(default_factory=dict)
     max_matches: dict[str, int] = field(default_factory=dict)
+    # For an image that never ends: {"lines": [...], "seconds": s, "gap": g}. From the first of
+    # these lines on, they must come in turn for s seconds, never more than g seconds apart. Then
+    # the harness stops the runner. `timeout` is only for the time until the first line.
+    watch: dict[str, Any] | None = None
+    # Parts of target names. By default the scenario runs only where one is in --elf-dir.
+    targets: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Scenario":
@@ -64,6 +71,8 @@ class Scenario:
             ordered_patterns=list(data.get("ordered_patterns", [])),
             min_matches={k: int(v) for k, v in data.get("min_matches", {}).items()},
             max_matches={k: int(v) for k, v in data.get("max_matches", {}).items()},
+            watch=data.get("watch"),
+            targets=list(data.get("targets", [])),
         )
 
 
@@ -114,6 +123,65 @@ def check_output(scenario: Scenario, exit_code: int, output: str) -> list[str]:
     return failures
 
 
+def watch(scenario: Scenario, elf: Path, runner: Path, timeout: float,
+          clock: Callable[[], float] = time.monotonic) -> tuple[bool, float, int, str, list[str]]:
+    """Run an image that never ends. Only the harness ends it, so whatever else does is a failure.
+
+    It passes with the first watched line that comes `seconds` or more after the first one, if no
+    `gap` was longer. So the watch never ends in a silence."""
+    lines, seconds, gap = scenario.watch["lines"], scenario.watch["seconds"], scenario.watch["gap"]
+    env = dict(os.environ, QEMU_TIMEOUT=str(int(timeout + seconds) + 60))  # so that it does not end by itself
+    start = clock()
+    proc = subprocess.Popen([str(runner), str(elf)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    raw, rest, turn, failures = b"", b"", 0, []
+    first = last = None
+
+    while not failures and (first is None or last < first + seconds):
+        now = clock()
+        limit = start + timeout if first is None else last + gap
+        if now >= limit:
+            failures.append(f"none of the watched lines within {timeout}s" if first is None else
+                            f"nothing for {gap}s, {last - first:.1f}s after the first watched line")
+        elif select.select([proc.stdout], [], [], limit - now)[0]:
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk:
+                try:
+                    failures.append(f"ended by itself with exit code {proc.wait(timeout=5)}")
+                except subprocess.TimeoutExpired:
+                    failures.append("closed its output, but goes on")
+            raw += chunk
+            now = clock()  # this may run late, so the gap may be over
+            *complete, rest = (rest + chunk).split(b"\n")
+            for line in complete:
+                text = line.decode("utf-8", errors="replace").rstrip("\r")
+                if text not in lines or failures:
+                    continue
+                if text != lines[turn % len(lines)]:
+                    failures.append(f"watched line #{turn + 1} is {text!r}, expected {lines[turn % len(lines)]!r}")
+                elif now >= limit:
+                    failures.append(f"nothing for {gap}s before watched line #{turn + 1}" if last is not None else
+                                    f"none of the watched lines within {timeout}s")
+                turn += 1
+                last = now
+                limit = now + gap
+                first = last if first is None else first
+    if not failures and proc.poll() is not None:
+        failures.append(f"ended by itself with exit code {proc.returncode}")
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+    # What came last. A process outside of the group could keep the pipe open, so do not wait for the end.
+    while select.select([proc.stdout], [], [], 0)[0] and (chunk := os.read(proc.stdout.fileno(), 65536)):
+        raw += chunk
+    proc.stdout.close()
+    output = raw.decode("utf-8", errors="replace")
+    failures += check_output(scenario, scenario.expected_exit, output)
+    return (not failures, clock() - start, 0, output, failures)
+
+
 def run_scenario(
     scenario: Scenario,
     elf: Path,
@@ -121,6 +189,8 @@ def run_scenario(
     timeout_override: int | None = None,
 ) -> tuple[bool, float, int, str, list[str]]:
     timeout = timeout_override if timeout_override is not None else scenario.timeout
+    if scenario.watch:
+        return watch(scenario, elf, runner, timeout)
     env = os.environ.copy()
     env["QEMU_TIMEOUT"] = str(timeout)
     if scenario.dialogue:
@@ -142,7 +212,7 @@ def run_scenario(
         expired.set()
         os.killpg(proc.pid, signal.SIGKILL)
 
-    # Safety net slightly above QEMU_TIMEOUT in case the runner hangs.
+    # Safety net above QEMU_TIMEOUT in case the runner hangs.
     watchdog = threading.Timer(timeout + 5, give_up)
     watchdog.start()
     raw, seen, todo = b"", 0, list(scenario.dialogue)
@@ -183,11 +253,8 @@ def run_scenario(
         max_matches=scenario.max_matches,
     )
     failures = check_output(effective, exit_code, output)
-    # Where the timeout is the expected end, 124 alone does not show that it was reached.
     if expired.is_set():
         failures.append("the runner did not end by itself, and was killed")
-    elif exit_code == 124 and elapsed < timeout:
-        failures.append(f"exit 124 after {elapsed:.1f}s, before the timeout of {timeout}s")
     return (len(failures) == 0, elapsed, exit_code, output, failures)
 
 
@@ -195,7 +262,10 @@ def load_suite(path: Path) -> list[Scenario]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
         raise ValueError(f"{path}: expected a JSON list of scenarios")
-    return [Scenario.from_dict(item) for item in raw]
+    suite = [Scenario.from_dict(item) for item in raw]
+    if any(scenario.expected_exit == 124 for scenario in suite):
+        raise ValueError(f"{path}: 124 does not tell why a runner ended. Use `watch` for an image that never ends")
+    return suite
 
 
 def run_self_test() -> int:
@@ -282,17 +352,30 @@ def run_self_test() -> int:
         talk = "echo ready; read x; echo got $x; read -t 0.2 y && echo got $y"
         hang = Scenario(name="self-hang", timeout=-4)
         crash = Scenario(name="self-crash")
-        endless = Scenario(name="self-endless", expected_exit=124, timeout=1, must_contain=[r"(on\noff\n){4}"])
-        blink = "for i in 1 2 3 4; do echo on; sleep 0.1; echo off; sleep 0.1; done; "
-        killed = Scenario(name="self-killed", expected_exit=124, timeout=-4)
+        pairs = "for i in 1 2 3 4; do echo on; echo off; done; "
+        blink = "while :; do echo on; sleep 0.1; echo off; sleep 0.1; done"
+        endless = Scenario(name="self-watch", timeout=3, must_not_contain=["PANIC"],
+                           watch={"lines": ["on", "off"], "seconds": 1, "gap": 0.6})
+        limited = replace(endless, max_matches={"on": 9})
         jobs = [
+            (limited, "output without pauses fails", "while :; do echo on; echo off; sleep 0.01; done", False, "expected at most"),
             (hang, "hung child of the runner is killed", "sleep 60 & wait", False, "timed out"),
             (crash, "crash is not a timeout", "kill -SEGV $$", False, "exit code mismatch"),
-            (endless, "expected timeout passes", blink + "sleep 0.4; exit 124", True, ""),
-            (endless, "end instead of the expected timeout fails", blink, False, "exit code mismatch"),
-            (endless, "expected timeout too early fails", blink + "exit 124", False, "before the timeout"),
-            (endless, "guest that stalls until the timeout fails", "echo on; echo off; echo on; sleep 1; exit 124", False, "missing required"),
-            (killed, "hung runner is no expected timeout", "sleep 60", False, "was killed"),
+            (endless, "steady output passes", blink, True, ""),
+            (endless, "steady output after slow loading passes", "sleep 1.5; " + blink, True, ""),
+            (endless, "late first line is within the runner's own limit", f"timeout $QEMU_TIMEOUT bash -c 'sleep 2.5; {blink}'", True, ""),
+            (endless, "early end fails", pairs + "exit 124", False, "ended by itself"),
+            (endless, "early end after slow loading fails", "sleep 1.5; " + pairs + "exit 124", False, "ended by itself"),
+            (endless, "silence fails", pairs + "sleep 0.8; exit 124", False, "nothing for"),
+            (endless, "stall after a pair fails", "echo on; echo off; sleep 60", False, "nothing for"),
+            (endless, "silence up to the end of the window fails", "echo on; sleep 0.4; echo off; sleep 60", False, "nothing for"),
+            (endless, "wrong first line fails", "echo off; " + blink, False, "expected 'on'"),
+            (endless, "closed output fails", pairs + "exec >&- 2>&-; sleep 60", False, "closed its output"),
+            (endless, "hung runner fails", pairs + "sleep 60", False, "nothing for"),
+            (endless, "same line twice fails", pairs + "echo on; sleep 0.1; echo on; sleep 60", False, "expected 'off'"),
+            (endless, "runner without output fails", "sleep 60", False, "none of the watched lines"),
+            (endless, "panic before the first line fails", "echo PANIC; " + blink, False, "forbidden pattern"),
+            (endless, "panic without the end of its line fails", "for i in 1 2 3 4; do echo on; sleep 0.1; echo off; sleep 0.1; done; echo on; printf PANIC; sleep 60", False, "forbidden pattern"),
             *((preempt, *case) for case in cases),
             (echo, "dialogue is sent on cue", talk, True, ""),
             (echo, "missing cue sends nothing", talk.replace("got $x", "lost"), False, "'got a'"),
@@ -311,6 +394,20 @@ def run_self_test() -> int:
                     f"         expected ok={expect_pass} ({expect_err!r}), got ok={ok} ({err_text!r})"
                 )
                 all_ok = False
+
+        # The harness itself wakes up late, after both the gap and the window have ended.
+        late = tmp / "late"
+        for label, body, why in (
+            ("late harness does not miss silence", f"echo on; sleep 0.2; touch {late}; sleep 60", "nothing for"),
+            ("late harness does not take a late line for steady output", f"echo on; sleep 0.2; touch {late}; echo off; sleep 60", "nothing for"),
+            ("late harness does not take a late first line for one in time", f"touch {late}; {blink}", "none of the watched lines"),
+        ):
+            late.unlink(missing_ok=True)
+            runner = make_runner("late.sh", body)
+            ok, _, _, _, failures = watch(endless, fake_elf, runner, 3, lambda: time.monotonic() + 100 * late.exists())
+            passed = not ok and why in "; ".join(failures)
+            print(f"  [{'PASS' if passed else 'FAIL'}] {label}")
+            all_ok = all_ok and passed
 
     return 0 if all_ok else 1
 
@@ -346,7 +443,13 @@ def main(argv: list[str]) -> int:
             return 2
         selected = [by_name[name] for name in args.scenarios]
     else:
-        selected = [sc for sc in suite if sc.enabled_by_default]
+        here = str(args.elf or args.elf_dir)
+        selected = []
+        for sc in suite:
+            if sc.enabled_by_default and sc.targets and not any(t in here for t in sc.targets):
+                print(f"[SKIP] {sc.name} (only for {', '.join(sc.targets)})")
+            elif sc.enabled_by_default:
+                selected.append(sc)
 
     if not selected:
         print("error: no scenarios selected", file=sys.stderr)

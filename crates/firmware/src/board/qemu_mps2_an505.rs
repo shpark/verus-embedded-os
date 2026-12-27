@@ -1,7 +1,7 @@
 //! QEMU `mps2-an505` (Cortex-M33), Secure aliases: CMSDK UART, NVIC and SysTick.
 #[path = "semihosting.rs"]
 mod semihosting;
-pub use semihosting::exit;
+pub use semihosting::{exit, exit as crash};
 #[path = "nvic.rs"]
 mod nvic;
 pub use nvic::{irq, timer};

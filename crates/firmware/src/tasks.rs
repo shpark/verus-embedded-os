@@ -219,6 +219,10 @@ pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
     match why {
         Entered::Tick => {
             system.ticks = system.ticks.wrapping_add(1);
+            #[cfg(any(board = "esp32c6", feature = "pico2-flash"))]
+            if system.ticks == crate::crash::STEADY {
+                crate::board::forget_crashes();
+            }
             dispatcher.interrupt(Event::Tick);
         }
         Entered::Interrupt(line) => {

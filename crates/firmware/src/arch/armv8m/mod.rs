@@ -9,7 +9,7 @@
 //! exception that wanted it.
 //!
 //! The MPU limits what tasks can access. PSPLIM also stops a task that moves its
-//! stack pointer past the end of its stack.
+//! stack pointer past the end of its stack, and MSPLIM does so for the kernel.
 use crate::board::timer;
 use crate::tasks::{kernel_entry, Entered, Fault};
 use core::arch::asm;
@@ -198,6 +198,8 @@ pub unsafe fn start(first: *mut Context, regions: &[(Range, Access); 4]) -> ! {
 }
 
 const CFSR: *mut u32 = 0xE000_ED28 as *mut u32;
+/// In CFSR: the stack pointer went below its limit.
+const STKOF: u32 = 1 << 20;
 const SFSR: *mut u32 = 0xE000_EDE4 as *mut u32;
 const HFSR: *mut u32 = 0xE000_ED2C as *mut u32;
 const MMFAR: *const usize = 0xE000_ED34 as *const usize;
@@ -212,9 +214,20 @@ fn exception_number() -> usize {
 
 #[no_mangle]
 extern "C" fn kernel_fault() -> ! {
-    // SAFETY: reads the fault status.
-    let cfsr = unsafe { CFSR.read_volatile() };
-    panic!("fault: exception={} cfsr={cfsr:#x}", exception_number());
+    #[link_section = ".bss.kernel"]
+    static mut REPORTING: bool = false;
+    // SAFETY: reads the fault status. Interrupts are off, so only another fault gets here again.
+    // Not if the first one was a HardFault, as it is before the first task and after a panic:
+    // then the CPU locks up at the second.
+    let cfsr = unsafe {
+        if REPORTING {
+            crate::board::crash(2);
+        }
+        REPORTING = true;
+        CFSR.read_volatile()
+    };
+    let what = if cfsr & STKOF != 0 { "stack overflow" } else { "fault" };
+    panic!("{what}: exception={} cfsr={cfsr:#x}", exception_number());
 }
 
 /// What a fault of the running task was about. Clears the fault status.
@@ -225,7 +238,6 @@ unsafe fn take_fault() -> Fault {
     const PRECISERR: u32 = 1 << 9;
     const BFARVALID: u32 = 1 << 15;
     const UNDEFINSTR_INVSTATE: u32 = 0b11 << 16;
-    const STKOF: u32 = 1 << 20;
     /// Stacking or unstacking failed, so there is no frame to read.
     const NO_FRAME: u32 = 0b11 << 3 | 0b11 << 11 | STKOF;
 

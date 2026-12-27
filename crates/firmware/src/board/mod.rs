@@ -1,4 +1,4 @@
-//! Board layer. Each board provides `init`, `putc`, `led`, `exit`, and the modules
+//! Board layer. Each board provides `init`, `putc`, `led`, `exit`, `crash`, and the modules
 //!
 //! - `timer::{start, ack}`: the tick. `ack` ends a timer interrupt and schedules the
 //!   next, or returns false if no tick was due.
@@ -26,6 +26,11 @@
 //! effect, while there is no room. A console that nobody may be reading drops output after a
 //! while instead, so that the kernel never waits forever. All of this is for the kernel:
 //! tasks cannot reach devices.
+//!
+//! `exit(code)` ends the program because a task asked for it. `crash(code)` is for a kernel
+//! that cannot go on. If the program is in flash, that starts it again, by the rule in
+//! `crash.rs`. Otherwise it is the same as `exit`. A board that can do so also has
+//! `forget_crashes`, which the kernel calls when it has run for a while.
 
 /// Timer ticks per second.
 pub const TICK_HZ: u64 = 1000;

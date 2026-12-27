@@ -47,6 +47,8 @@ MUTANTS = {
     "arm64-executable-data": (ARM64, "arch/arm64/mmu.rs", "level3(index, image, regions));", "level3(index, image, regions) & !(1 << 54));"),
     "v8m-non-secure-free": (V8M, "arch/armv8m/mod.rs", """    MPU_CTRL_NS.write_volatile(1);\n    asm!("msr control_ns, {}", in(reg) CONTROL_UNPRIVILEGED);\n""", ""),
     "v8m-current-not-updated": (V8M, "arch/armv8m/mod.rs", "    CURRENT = kernel_entry(why);\n    CURRENT\n", "    kernel_entry(why)\n"),
+    "v8m-kernel-stack-unlimited": (V8M, "arch/armv8m/boot.rs", "    msr msplim, r0\n", ""),
+    "v8m-report-on-full-stack": (V8M, "arch/armv8m/boot.rs", "    ldr r0, =__stack_top\n    msr msp, r0\n", ""),
     "v8m-breakpoint-fatal": (V8M, "arch/armv8m/boot.rs", "    .word fault_entry           @ NMI\n    .rept 5 ", "    .word fault_entry           @ NMI\n    .word fault_entry\n    .rept 4 "),
     "arm64-stays-at-el2": (IMAGE, "arch/arm64/boot.rs", "    mov x0, #0x3c5 ", "    mov x0, #0x3c9 "),
     "arm64-el1-is-aarch32": (IMAGE, "arch/arm64/boot.rs", "    mov x0, #(1 << 31) ", "    mov x0, #0 "),
