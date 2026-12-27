@@ -12,17 +12,17 @@
       "PANIC",
       "FAULT"
     ],
-    "image": "m1"
+    "image": "preemption"
   },
   {
-    "name": "m1-preempt",
-    "description": "M1 milestone: lower-priority task is preempted by timer tick in favor of higher-priority task, then resumes and exits cleanly.",
+    "name": "preempt",
+    "description": "Lower-priority task is preempted by timer tick in favor of higher-priority task, then resumes and exits cleanly.",
     "enabled_by_default": true,
     "expected_exit": 0,
     "timeout": 10,
     "must_contain": [
       "verus-kernel: boot ok",
-      "m1: pass"
+      "preemption: pass"
     ],
     "must_not_contain": [
       "PANIC",
@@ -32,19 +32,19 @@
       "task:low start",
       "task:high run",
       "task:low resume",
-      "m1: pass"
+      "preemption: pass"
     ],
-    "image": "m1"
+    "image": "preemption"
   },
   {
-    "name": "m1-sleep-wake",
-    "description": "M1 sleep/wake scenario: high-priority task sleeps, low-priority task runs while it sleeps, timer wakes high-priority task to preempt low.",
+    "name": "sleep-wake",
+    "description": "High-priority task sleeps, low-priority task runs while it sleeps, timer wakes high-priority task to preempt low.",
     "enabled_by_default": true,
     "expected_exit": 0,
     "timeout": 10,
     "must_contain": [
       "verus-kernel: boot ok",
-      "m1: pass"
+      "preemption: pass"
     ],
     "must_not_contain": [
       "PANIC",
@@ -54,9 +54,9 @@
       "task:high sleep",
       "task:low run",
       "task:high wake",
-      "m1: pass"
+      "preemption: pass"
     ],
-    "image": "m1"
+    "image": "preemption"
   },
   {
     "name": "context-switch",
@@ -71,7 +71,7 @@
       "PANIC",
       "FAULT"
     ],
-    "image": "m1"
+    "image": "preemption"
   },
   {
     "name": "blinky",

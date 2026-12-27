@@ -78,7 +78,7 @@ the registers of the memory protection. `paging.rs` does this for the page table
 
 `Event` is `Tick`, `Yield`, `Sleep`, `SemTake`, `SemGive`, `Lock`, `Unlock`,
 `Send`, `Receive`, `Stop`, or from interrupt handlers `Signal` and `Post`. Those that can
-block carry a `Limit`: `None`, or a number of ticks. See [DESIGN.md](DESIGN.md) for what each does and what is proven.
+block carry a `Timeout`: `None`, or a number of ticks. See [DESIGN.md](DESIGN.md) for what each does and what is proven.
 
 ## Workflow
 

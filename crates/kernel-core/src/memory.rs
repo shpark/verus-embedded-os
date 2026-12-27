@@ -25,7 +25,7 @@ pub struct Range {
 }
 
 impl Range {
-    pub open spec fn has(self, a: int) -> bool {
+    pub open spec fn contains(self, a: int) -> bool {
         self.start <= a < self.end
     }
 
@@ -35,17 +35,17 @@ impl Range {
 
     /// What every memory protection unit can express as one region: a power of two
     /// of at least `unit` bytes, at a multiple of its size.
-    pub open spec fn natural(self, unit: int) -> bool {
-        self.start < self.end && natural(self.start as int, self.size(), unit)
+    pub open spec fn is_naturally_aligned(self, unit: int) -> bool {
+        self.start < self.end && is_naturally_aligned(self.start as int, self.size(), unit)
     }
 
     fn ok(self, unit: usize) -> (r: bool)
         requires
             unit > 0,
         ensures
-            r ==> self.natural(unit as int),
+            r ==> self.is_naturally_aligned(unit as int),
     {
-        reveal(natural);
+        reveal(is_naturally_aligned);
         self.start < self.end && self.end - self.start >= unit && check_pow2(self.end - self.start) && self.start % (self.end
             - self.start) == 0
     }
@@ -55,14 +55,14 @@ impl Range {
             self.start <= self.end,
             other.start <= other.end,
         ensures
-            r ==> forall|a: int| !(self.has(a) && #[trigger] other.has(a)),
+            r ==> forall|a: int| !(self.contains(a) && #[trigger] other.contains(a)),
     {
         self.end <= other.start || other.end <= self.start
     }
 }
 
 #[verifier::opaque]
-pub open spec fn natural(start: int, size: int, unit: int) -> bool {
+pub open spec fn is_naturally_aligned(start: int, size: int, unit: int) -> bool {
     size >= unit && is_pow2(size) && start % size == 0
 }
 
@@ -119,14 +119,14 @@ pub open spec fn napot_spec(range: Range) -> usize {
 /// The value of `pmpaddr` for a region.
 pub fn napot(range: Range) -> (y: usize)
     requires
-        range.natural(8),
+        range.is_naturally_aligned(8),
     ensures
         y == napot_spec(range),
-        forall|a: int| #[trigger] napot_has(y as nat, a) <==> range.has(a),
+        forall|a: int| #[trigger] napot_has(y as nat, a) <==> range.contains(a),
 {
     let size = range.end - range.start;
     proof {
-        reveal(natural);
+        reveal(is_naturally_aligned);
         let n = choose|n: nat| size as int == pow2(n);
         lemma2_to64();
         if n < 3 {
@@ -181,15 +181,15 @@ pub proof fn lemma_ones(n: nat, k: nat)
     }
 }
 
-/// The ends of a natural region are multiples of any smaller power of two.
+/// The ends of a naturally aligned region are multiples of any smaller power of two.
 pub proof fn lemma_natural_aligned(range: Range, n: nat)
     requires
-        range.natural(pow2(n) as int),
+        range.is_naturally_aligned(pow2(n) as int),
     ensures
         range.start as int % pow2(n) as int == 0,
         range.end as int % pow2(n) as int == 0,
 {
-    reveal(natural);
+    reveal(is_naturally_aligned);
     let size = range.size();
     let unit = pow2(n) as int;
     let m = choose|m: nat| size == pow2(m);
@@ -219,7 +219,7 @@ pub proof fn lemma_natural_aligned(range: Range, n: nat)
 /// No address is in two of the regions.
 pub open spec fn disjoint(regions: Seq<(Range, Access)>) -> bool {
     forall|i: int, j: int, a: int|
-        0 <= i < regions.len() && 0 <= j < regions.len() && #[trigger] regions[i].0.has(a) && #[trigger] regions[j].0.has(a) ==> i == j
+        0 <= i < regions.len() && 0 <= j < regions.len() && #[trigger] regions[i].0.contains(a) && #[trigger] regions[j].0.contains(a) ==> i == j
 }
 
 /// Where the linker put things.
@@ -247,8 +247,8 @@ impl Layout {
     pub open spec fn wf(self) -> bool {
         let unit = self.unit as int;
         &&& unit > 0
-        &&& self.text.natural(unit) && self.rodata.natural(unit) && self.data.natural(unit)
-        &&& self.stack_size > 0 && natural(self.stacks.start as int, self.stack_size as int, unit)
+        &&& self.text.is_naturally_aligned(unit) && self.rodata.is_naturally_aligned(unit) && self.data.is_naturally_aligned(unit)
+        &&& self.stack_size > 0 && is_naturally_aligned(self.stacks.start as int, self.stack_size as int, unit)
         &&& self.stacks.start + MAX_TASKS * self.stack_size == self.stacks.end
         &&& self.kernel.start <= self.contexts.start < self.contexts.end <= self.kernel.end
         &&& self.contexts.start % 16 == 0 && self.context_size % 16 == 0
@@ -256,18 +256,18 @@ impl Layout {
         &&& self.contexts.start + MAX_TASKS * self.context_size == self.contexts.end
         // What must be protected does not overlap what every task may use.
         &&& forall|a: int| #[trigger] self.protected(a) ==> !self.shared(a)
-        &&& forall|a: int| #[trigger] self.kernel.has(a) ==> !self.stacks.has(a)
-        &&& forall|a: int| #[trigger] self.data.has(a) ==> !self.text.has(a) && !self.rodata.has(a)
-        &&& forall|a: int| #[trigger] self.text.has(a) ==> !self.rodata.has(a)
-        &&& forall|a: int| #[trigger] self.stacks.has(a) ==> !self.text.has(a) && !self.rodata.has(a)
+        &&& forall|a: int| #[trigger] self.kernel.contains(a) ==> !self.stacks.contains(a)
+        &&& forall|a: int| #[trigger] self.data.contains(a) ==> !self.text.contains(a) && !self.rodata.contains(a)
+        &&& forall|a: int| #[trigger] self.text.contains(a) ==> !self.rodata.contains(a)
+        &&& forall|a: int| #[trigger] self.stacks.contains(a) ==> !self.text.contains(a) && !self.rodata.contains(a)
     }
 
     pub open spec fn shared(self, a: int) -> bool {
-        self.text.has(a) || self.rodata.has(a) || self.data.has(a)
+        self.text.contains(a) || self.rodata.contains(a) || self.data.contains(a)
     }
 
     pub open spec fn protected(self, a: int) -> bool {
-        self.kernel.has(a) || self.stacks.has(a)
+        self.kernel.contains(a) || self.stacks.contains(a)
     }
 
     pub open spec fn stack_spec(self, task: int) -> Range {
@@ -282,7 +282,7 @@ impl Layout {
         ensures
             r ==> self.wf(),
     {
-        reveal(natural);
+        reveal(is_naturally_aligned);
         let unit = self.unit;
         if unit == 0 || self.stack_size < unit || !check_pow2(self.stack_size) || self.stacks.start % self.stack_size != 0 {
             return false;
@@ -311,14 +311,14 @@ impl Layout {
             task < MAX_TASKS,
         ensures
             r == self.stack_spec(task as int),
-            r.natural(self.unit as int),
+            r.is_naturally_aligned(self.unit as int),
             r.start + self.stack_size == r.end,
             self.stacks.start <= r.start,
             r.end <= self.stacks.end,
     {
         proof {
             lemma_stack(self, task as int);
-            reveal(natural);
+            reveal(is_naturally_aligned);
             vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(task as int, self.stacks.start as int, self.stack_size as int);
             assert(self.stack_size * task == task * self.stack_size) by (nonlinear_arith);
         }
@@ -333,7 +333,7 @@ impl Layout {
             task < MAX_TASKS,
         ensures
             r@ == self.regions_spec(task as int),
-            forall|i: int| 0 <= i < 4 ==> (#[trigger] r@[i]).0.natural(self.unit as int),
+            forall|i: int| 0 <= i < 4 ==> (#[trigger] r@[i]).0.is_naturally_aligned(self.unit as int),
             disjoint(r@),
     {
         let r = [
@@ -345,14 +345,14 @@ impl Layout {
         proof {
             assert(r@ =~= self.regions_spec(task as int));
             assert forall|i: int, j: int, a: int|
-                0 <= i < 4 && 0 <= j < 4 && #[trigger] r@[i].0.has(a) && #[trigger] r@[j].0.has(a) implies i == j by {
+                0 <= i < 4 && 0 <= j < 4 && #[trigger] r@[i].0.contains(a) && #[trigger] r@[j].0.contains(a) implies i == j by {
                 let stack = self.stack_spec(task as int);
-                assert(stack.has(a) ==> self.stacks.has(a));
-                assert(self.text.has(a) ==> !self.rodata.has(a));
-                assert(self.data.has(a) ==> !self.text.has(a) && !self.rodata.has(a));
-                assert(self.stacks.has(a) ==> !self.text.has(a) && !self.rodata.has(a));
+                assert(stack.contains(a) ==> self.stacks.contains(a));
+                assert(self.text.contains(a) ==> !self.rodata.contains(a));
+                assert(self.data.contains(a) ==> !self.text.contains(a) && !self.rodata.contains(a));
+                assert(self.stacks.contains(a) ==> !self.text.contains(a) && !self.rodata.contains(a));
                 assert(self.protected(a) ==> !self.shared(a));
-                assert(self.stacks.has(a) ==> self.protected(a));
+                assert(self.stacks.contains(a) ==> self.protected(a));
             }
         }
         r
@@ -369,15 +369,15 @@ impl Layout {
 
     /// The memory protection lets `task` read address `a`.
     pub open spec fn task_can_read(self, task: int, a: int) -> bool {
-        exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.has(a)
+        exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.contains(a)
     }
 
     pub open spec fn task_can_write(self, task: int, a: int) -> bool {
-        exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.has(a) && self.regions_spec(task)[i].1 == Access::ReadWrite
+        exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.contains(a) && self.regions_spec(task)[i].1 == Access::ReadWrite
     }
 
     pub open spec fn task_can_execute(self, task: int, a: int) -> bool {
-        exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.has(a) && self.regions_spec(task)[i].1 == Access::Code
+        exists|i: int| 0 <= i < 4 && (#[trigger] self.regions_spec(task)[i]).0.contains(a) && self.regions_spec(task)[i].1 == Access::Code
     }
 }
 
@@ -388,19 +388,19 @@ pub proof fn tasks_have_what_they_need(l: Layout, task: int, a: int)
         l.wf(),
         0 <= task < MAX_TASKS,
     ensures
-        l.text.has(a) ==> l.task_can_execute(task, a),
-        l.text.has(a) || l.rodata.has(a) ==> l.task_can_read(task, a),
-        l.data.has(a) || l.stack_spec(task).has(a) ==> l.task_can_read(task, a) && l.task_can_write(task, a) && !l.task_can_execute(task, a),
+        l.text.contains(a) ==> l.task_can_execute(task, a),
+        l.text.contains(a) || l.rodata.contains(a) ==> l.task_can_read(task, a),
+        l.data.contains(a) || l.stack_spec(task).contains(a) ==> l.task_can_read(task, a) && l.task_can_write(task, a) && !l.task_can_execute(task, a),
 {
     let own = l.stack_spec(task);
     let regions = l.regions_spec(task);
-    assert(own.has(a) ==> l.stacks.has(a)) by {
+    assert(own.contains(a) ==> l.stacks.contains(a)) by {
         lemma_stack(l, task);
     }
     assert(regions[0] == (l.text, Access::Code) && regions[1] == (l.rodata, Access::Read));
     assert(regions[2] == (l.data, Access::ReadWrite) && regions[3] == (own, Access::ReadWrite));
-    if l.data.has(a) || own.has(a) {
-        assert(!l.text.has(a));
+    if l.data.contains(a) || own.contains(a) {
+        assert(!l.text.contains(a));
         assert(!l.task_can_execute(task, a));
     }
 }
@@ -413,34 +413,34 @@ pub proof fn tasks_are_isolated(l: Layout, task: int, a: int)
         l.wf(),
         0 <= task < MAX_TASKS,
     ensures
-        l.kernel.has(a) ==> !l.task_can_read(task, a) && !l.task_can_write(task, a),
+        l.kernel.contains(a) ==> !l.task_can_read(task, a) && !l.task_can_write(task, a),
         forall|other: int|
-            0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a) ==> !l.task_can_read(task, a) && !l.task_can_write(
+            0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).contains(a) ==> !l.task_can_read(task, a) && !l.task_can_write(
                 task,
                 a,
             ),
-        l.text.has(a) || l.rodata.has(a) ==> !l.task_can_write(task, a),
+        l.text.contains(a) || l.rodata.contains(a) ==> !l.task_can_write(task, a),
         forall|writer: int| 0 <= writer < MAX_TASKS && #[trigger] l.task_can_write(writer, a) ==> !l.task_can_execute(task, a),
 {
     lemma_stack(l, task);
     let own = l.stack_spec(task);
-    assert(own.has(a) ==> l.stacks.has(a));
-    if l.kernel.has(a) {
+    assert(own.contains(a) ==> l.stacks.contains(a));
+    if l.kernel.contains(a) {
         assert(l.protected(a));
     }
-    assert forall|other: int| 0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a) implies !l.task_can_read(
+    assert forall|other: int| 0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).contains(a) implies !l.task_can_read(
         task,
         a,
     ) && !l.task_can_write(task, a) by {
         lemma_stack(l, other);
         lemma_stacks_apart(l, task, other);
-        assert(l.stacks.has(a));
+        assert(l.stacks.contains(a));
         assert(l.protected(a));
     }
     assert forall|writer: int| 0 <= writer < MAX_TASKS && #[trigger] l.task_can_write(writer, a) implies !l.task_can_execute(task, a) by {
         lemma_stack(l, writer);
-        assert(l.stack_spec(writer).has(a) ==> l.stacks.has(a));
-        assert(l.data.has(a) || l.stacks.has(a));
+        assert(l.stack_spec(writer).contains(a) ==> l.stacks.contains(a));
+        assert(l.data.contains(a) || l.stacks.contains(a));
     }
 }
 
@@ -458,7 +458,7 @@ pub proof fn save_areas_are_apart(l: Layout, task: int, other: int, words: int, 
         words * width <= l.context_size,
     ensures
         area_ok(l.save_area(task), words, width),
-        forall|a: int| l.save_area(task) <= a < l.save_area(task) + words * width ==> #[trigger] l.kernel.has(a),
+        forall|a: int| l.save_area(task) <= a < l.save_area(task) + words * width ==> #[trigger] l.kernel.contains(a),
         task != other ==> l.save_area(task) + words * width <= l.save_area(other) || l.save_area(other) + words * width
             <= l.save_area(task),
 {

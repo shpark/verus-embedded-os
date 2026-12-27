@@ -42,7 +42,7 @@ tasks, the ready queue, semaphores, mutex owners, messages. `next(pre, event, po
 whether `post` may follow `pre` on an event. It has two parts:
 
 - `effect`: what the event itself does, such as `lock`, `send` or `tick`.
-- `settle`: priorities are then exactly what inheritance demands, and the first ready task of
+- `reschedule`: priorities are then exactly what inheritance demands, and the first ready task of
   the highest priority runs.
 
 **2. The code follows it.** The contract of `Kernel::step` in
@@ -70,10 +70,10 @@ proves properties of `next`, without looking at the code. By step 2 they hold fo
 
 A low task calls `SemGive(3)` while an urgent task waits for semaphore 3.
 
-1. In the specification, `sem_give` uses `signal`: there is a waiter, so `wake` makes it ready
-   and gives it the unit. The count stays 0. `settle` then selects the urgent task.
+1. In the specification, `sem_give` uses `signal`: there is a waiter, so `wake_blocked_at` makes it ready
+   and gives it the unit. The count stays 0. `reschedule` then selects the urgent task.
 2. In the code, `step` calls `sem_give`, which finds the task with `next_waiter` and wakes it.
-   Then `inherit` and `dispatch` run. The contracts of these functions add up to `next`.
+   Then `update_inherited_priorities` and `dispatch` run. The contracts of these functions add up to `next`.
 3. `units_are_conserved` says that the unit was neither lost nor counted twice, and
    `no_lost_wakeup` that nobody is left waiting for a semaphore that has units.
 
@@ -109,8 +109,8 @@ In `sched.rs`: `chosen_is_ready_and_highest`, `idle_runs_last`. The rest is in `
 |---|---|
 | `sleep_is_exact` | Each tick shortens a sleep by one, and nothing else does |
 | `sleep_lasts_n_ticks` (**run**) | So `Sleep(n)` ends on exactly the `n`th tick |
-| `timeout_is_exact` | Each tick shortens a limit by one. A wait ends early only by an event that can supply what the task waits for |
-| `wait_lasts_at_most_n_ticks` (**run**) | So a wait with limit `n` ends with success before the `n`th tick, or with `TimedOut` on it |
+| `timeout_is_exact` | Each tick shortens a timeout by one. A wait ends early only by an event that can supply what the task waits for |
+| `wait_lasts_at_most_n_ticks` (**run**) | So a wait with timeout `n` ends with success before the `n`th tick, or with `TimedOut` on it |
 
 ### Semaphores, mutexes and queues
 
@@ -119,10 +119,10 @@ In `sched.rs`: `chosen_is_ready_and_highest`, `idle_runs_last`. The rest is in `
 | `no_lost_wakeup` | No task waits for something that is available |
 | `units_are_conserved` | Units before, plus units given, equal units after, plus units taken |
 | `messages_are_conserved` | The same for messages, and in order: first in, first out |
-| `lock_outcome`, `lock_wait_outcome` | A lock reports success if and only if it gave the caller the mutex |
+| `lock_success_means_ownership`, `lock_success_after_wait_means_ownership` | A lock reports success if and only if it gave the caller the mutex |
 | `owner_keeps_mutex` | Only an unlock by its owner takes a mutex away |
 | `mutual_exclusion` (**run**) | So a task keeps a mutex until it unlocks it, and critical sections never overlap |
-| `failed_call_has_no_effect` | A call that is refused, or fails at once with limit zero, changes no object |
+| `failed_call_has_no_effect` | A call that is refused, or fails at once with timeout zero, changes no object |
 | `timeout_has_no_effect` | Nor does one that times out |
 | `result_is_stable` | The result of a call does not change before the task runs again |
 
@@ -156,14 +156,14 @@ This is the code that runs. All of it is checked against contracts.
 | | `step` | See above |
 | | `sem_take`, `sem_give`, `signal`, `lock`, `unlock`, `send`, `post_message`, `receive`, `tick` | Each follows the `spec fn` of the same name |
 | | `next_waiter` | Finds the most urgent waiter, and of equals the one that has waited longest |
-| | `inherit` | Computes exactly the inherited priorities, through chains of mutexes |
+| | `update_inherited_priorities` | Computes exactly the inherited priorities, through chains of mutexes |
 | [`sched.rs`](../crates/kernel-core/src/sched.rs) | `add_task`, `tick`, `yield_current`, `suspend_current`, `unblock`, `set_priority`, `dispatch` | The ready queue and sleeping tasks change exactly as in `sched::State` |
 | [`ring.rs`](../crates/kernel-core/src/ring.rs) | `new`, `len`, `push`, `pop` | The ring buffer behaves as a sequence: `push` appends, `pop` takes the first |
 | [`types.rs`](../crates/kernel-core/src/types.rs) | `TaskId::new`, `Priority::new` | Accept exactly the values in range |
 | [`memory.rs`](../crates/kernel-core/src/memory.rs) | `Layout::check`, `stack`, `regions`, `napot` | See [Isolation](#isolation) |
 | [`protect.rs`](../crates/kernel-core/src/protect.rs) | `pmp`, `mpu` | See [Isolation](#isolation) |
 | [`paging.rs`](../crates/kernel-core/src/paging.rs) | `level1`, `level2`, `level3`, `page`, `pages`, `covered` | See [Isolation](#isolation) |
-| [`context.rs`](../crates/kernel-core/src/context.rs) | `riscv_save`, `riscv_restore`, and the same for `arm64` and `v8m` | See [Contexts](#contexts) |
+| [`context.rs`](../crates/kernel-core/src/context.rs) | `riscv_save_op`, `riscv_restore_op`, and the same for `arm64` and `v8m` | See [Contexts](#contexts) |
 
 Small helpers are left out. They are verified too.
 
@@ -244,7 +244,7 @@ Functions named `lemma_*` are steps of other proofs, not claims to rely on. The 
 | `lemma_queue_step` | How one step changes the ready queue, for `no_overtaking` |
 | `lemma_effect_unique`, `lemma_inherited_unique`, `lemma_first_highest_unique` | The three parts of `next_is_deterministic` |
 | `lemma_chain_in_range`, `lemma_chain_bounds` | Chains from waiter to mutex holder, for inheritance |
-| `lemma_headroom`, `lemma_headroom_update` | `inherit` ends, since priorities only rise and have a maximum |
+| `lemma_headroom`, `lemma_headroom_update` | `update_inherited_priorities` ends, since priorities only rise and have a maximum |
 | `lemma_dispatched` | Every state of an execution is valid |
 | `lemma_waits` | Only its own call makes a task wait, for the results in `Dispatcher` |
 | `lemma_remove`, `lemma_push` | Lists without duplicates stay so |

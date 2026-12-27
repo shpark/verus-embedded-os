@@ -17,27 +17,27 @@ scripts/qemu-test.py --list
 scripts/qemu-test.py
 
 # Run a specific scenario or ELF with a custom timeout:
-scripts/qemu-test.py --scenario m1-preempt --elf path/to/firmware --timeout 15
+scripts/qemu-test.py --scenario preempt --elf path/to/firmware --timeout 15
 ```
 
-## M1 serial markers
+## Serial markers of `preemption`
 
-To keep the QEMU assertions decoupled from exact log formatting, M1 scenarios
+To keep the QEMU assertions decoupled from exact log formatting, these scenarios
 look for concise markers on UART:
 
-- `m1-preempt`:
+- `preempt`:
   1. `verus-kernel: boot ok`
   2. `task:low start`
   3. `task:high run` (timer tick preempts low-priority task)
   4. `task:low resume` (low-priority task resumes after high-priority yields/sleeps/finishes)
-  5. `m1: pass`, followed by QEMU finisher exit `0`
+  5. `preemption: pass`, followed by QEMU finisher exit `0`
 
-- `m1-sleep-wake`:
+- `sleep-wake`:
   1. `verus-kernel: boot ok`
   2. `task:high sleep`
   3. `task:low run`
   4. `task:high wake`
-  5. `m1: pass`, followed by QEMU finisher exit `0`
+  5. `preemption: pass`, followed by QEMU finisher exit `0`
 
 ## Input
 

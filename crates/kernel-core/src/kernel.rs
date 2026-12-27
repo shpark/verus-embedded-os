@@ -64,7 +64,7 @@ pub struct Kernel {
     /// The first `blocked_len` entries are the blocked tasks, longest wait first.
     blocked: [usize; MAX_TASKS],
     blocked_len: usize,
-    limit: [Limit; MAX_TASKS],
+    timeout: [Timeout; MAX_TASKS],
     message: [usize; MAX_TASKS],
     status: [Status; MAX_TASKS],
     semaphores: [u32; MAX_SEMAPHORES],
@@ -79,7 +79,7 @@ impl Kernel {
             base: self.base@,
             wait: self.wait@,
             blocked: Seq::new(self.blocked_len as nat, |i: int| self.blocked@[i] as int),
-            limit: self.limit@,
+            timeout: self.timeout@,
             message: self.message@,
             status: self.status@,
             semaphores: self.semaphores@,
@@ -120,7 +120,7 @@ impl Kernel {
             wait: [Wait::Nothing; MAX_TASKS],
             blocked: [0; MAX_TASKS],
             blocked_len: 0,
-            limit: [None; MAX_TASKS],
+            timeout: [None; MAX_TASKS],
             message: [0; MAX_TASKS],
             status: [Status::Done; MAX_TASKS],
             semaphores: [0; MAX_SEMAPHORES],
@@ -130,12 +130,12 @@ impl Kernel {
         proof {
             let s = k.view();
             let i = State::initial();
-            assert(s.base =~= i.base && s.wait =~= i.wait && s.blocked =~= i.blocked && s.limit =~= i.limit);
+            assert(s.base =~= i.base && s.wait =~= i.wait && s.blocked =~= i.blocked && s.timeout =~= i.timeout);
             assert(s.message =~= i.message && s.status =~= i.status);
             assert(s.semaphores =~= i.semaphores && s.owners =~= i.owners);
             assert(s.queues =~= i.queues);
-            assert(chain(s.wait, s.owners, 0, 0) == Some(0int));
-            assert(justified(s, s.sched.prio, 0));
+            assert(nth_blocking_owner(s.wait, s.owners, 0, 0) == Some(0int));
+            assert(priority_has_source(s, s.sched.prio, 0));
         }
         k
     }
@@ -177,8 +177,8 @@ impl Kernel {
                     assert(s.blocked =~= pre.blocked);
                     assert(s.queues =~= pre.queues);
                     assert forall|u: int| 0 <= u < MAX_TASKS implies #[trigger] wait_ok(s, u) by {}
-                    assert forall|u: int| 0 <= u < s.tasks() implies #[trigger] justified(s, s.sched.prio, u) by {
-                        assert(chain(s.wait, s.owners, u, 0) == Some(u));
+                    assert forall|u: int| 0 <= u < s.tasks() implies #[trigger] priority_has_source(s, s.sched.prio, u) by {
+                        assert(nth_blocking_owner(s.wait, s.owners, u, 0) == Some(u));
                         if u < t {
                             no_stale_boost(pre, u);
                         }
@@ -216,8 +216,8 @@ impl Kernel {
             assert forall|t: int| 0 <= t < MAX_TASKS implies #[trigger] wait_ok(s, t) by {
                 assert(pre.blocked.contains(t) <==> pre.wait[t] != Wait::Nothing);
             }
-            assert forall|t: int| 0 <= t < s.tasks() implies #[trigger] justified(s, s.sched.prio, t) by {
-                assert(justified(pre, pre.sched.prio, t));
+            assert forall|t: int| 0 <= t < s.tasks() implies #[trigger] priority_has_source(s, s.sched.prio, t) by {
+                assert(priority_has_source(pre, pre.sched.prio, t));
             }
         }
         true
@@ -261,8 +261,8 @@ impl Kernel {
         assert forall|t: int| 0 <= t < MAX_TASKS implies #[trigger] wait_ok(s, t) by {
             assert(wait_ok(pre, t));
         }
-        assert forall|t: int| 0 <= t < s.tasks() implies #[trigger] justified(s, s.sched.prio, t) by {
-            assert(justified(pre, pre.sched.prio, t));
+        assert forall|t: int| 0 <= t < s.tasks() implies #[trigger] priority_has_source(s, s.sched.prio, t) by {
+            assert(priority_has_source(pre, pre.sched.prio, t));
         }
     }
 
@@ -284,16 +284,16 @@ impl Kernel {
             } else {
                 self.sched.yield_current()
             },
-            Event::SemTake(i, limit) => self.sem_take(i, limit),
+            Event::SemTake(i, timeout) => self.sem_take(i, timeout),
             Event::SemGive(i) => self.sem_give(i),
-            Event::Lock(m, limit) => self.lock(m, limit),
+            Event::Lock(m, timeout) => self.lock(m, timeout),
             Event::Unlock(m) => self.unlock(m),
-            Event::Send(q, message, limit) => self.send(q, message, limit),
-            Event::Receive(q, limit) => self.receive(q, limit),
+            Event::Send(q, message, timeout) => self.send(q, message, timeout),
+            Event::Receive(q, timeout) => self.receive(q, timeout),
             Event::Stop => if self.sched.current() == IDLE {
-                self.finish(Status::Refused);
+                self.set_current_status(Status::Refused);
             } else {
-                self.wait_for(Wait::Forever, 0, None);
+                self.wait_for(Wait::Stopped, 0, None);
             },
             Event::Signal(i) => {
                 self.signal(i);
@@ -312,12 +312,12 @@ impl Kernel {
                 }
             }
         }
-        self.inherit();
+        self.update_inherited_priorities();
         let ghost ready = self.view();
         let t = self.sched.dispatch();
         proof {
             self.lemma_only_dispatched(ready);
-            assert(settle(mid, self.view()));
+            assert(reschedule(mid, self.view()));
         }
         TaskId { index: t }
     }
@@ -361,13 +361,13 @@ impl Kernel {
 
     // ---- Building blocks ----
 
-    fn finish(&mut self, status: Status)
+    fn set_current_status(&mut self, status: Status)
         requires
             old(self).ok(),
             old(self).view().wait[old(self).view().current()] == Wait::Nothing,
         ensures
             final(self).ok(),
-            final(self).view() == old(self).view().finish(status),
+            final(self).view() == old(self).view().set_current_status(status),
     {
         self.set_status(self.sched.current(), status);
     }
@@ -486,14 +486,14 @@ impl Kernel {
         best
     }
 
-    /// See `State::wake`. The caller restores `objects_ok` if the object changes.
-    fn wake(&mut self, k: usize) -> (t: usize)
+    /// See `State::wake_blocked_at`. The caller restores `objects_ok` if the object changes.
+    fn wake_blocked_at(&mut self, k: usize) -> (t: usize)
         requires
             old(self).ok(),
             k < old(self).view().blocked.len(),
         ensures
             final(self).ok(),
-            final(self).view() == old(self).view().wake(k as int),
+            final(self).view() == old(self).view().wake_blocked_at(k as int),
             t == old(self).view().blocked[k as int],
             0 < t < old(self).view().tasks(),
             t != old(self).view().current() || old(self).view().sched.sleep[t as int] == -1,
@@ -507,7 +507,7 @@ impl Kernel {
         }
         self.sched.unblock(t);
         self.wait[t] = Wait::Nothing;
-        self.limit[t] = None;
+        self.timeout[t] = None;
         let ghost list = self.blocked@;
         let mut i = k;
         while i + 1 < self.blocked_len
@@ -519,7 +519,7 @@ impl Kernel {
                 self.rep_ok(),
                 self.base@ == pre.base,
                 self.wait@ == pre.wait.update(t as int, Wait::Nothing),
-                self.limit@ == pre.limit.update(t as int, None),
+                self.timeout@ == pre.timeout.update(t as int, None),
                 self.message@ == pre.message,
                 self.status@ == pre.status,
                 self.semaphores@ == pre.semaphores,
@@ -548,21 +548,21 @@ impl Kernel {
     }
 
     /// See `wait_for`. `on` must be unavailable.
-    fn wait_for(&mut self, on: Wait, message: usize, limit: Limit)
+    fn wait_for(&mut self, on: Wait, message: usize, timeout: Timeout)
         requires
             old(self).ok(),
             old(self).view().sched.wf(),
             old(self).view().current() != IDLE,
             on != Wait::Nothing,
-            on == Wait::Forever ==> limit is None,
+            on == Wait::Stopped ==> timeout is None,
             wait_ok(State { wait: old(self).view().wait.update(old(self).view().current(), on), ..old(self).view() },
                 old(self).view().current()),
         ensures
             final(self).ok(),
-            wait_for(old(self).view(), on, message, limit, final(self).view()),
+            wait_for(old(self).view(), on, message, timeout, final(self).view()),
     {
-        if let Some(0) = limit {
-            self.finish(Status::TimedOut);
+        if let Some(0) = timeout {
+            self.set_current_status(Status::TimedOut);
             return;
         }
         let ghost pre = self.view();
@@ -577,7 +577,7 @@ impl Kernel {
         self.wait[c] = on;
         self.message[c] = message;
         self.status[c] = Status::Done;
-        self.limit[c] = limit;
+        self.timeout[c] = timeout;
         self.blocked[self.blocked_len] = c;
         self.blocked_len = self.blocked_len + 1;
         proof {
@@ -627,21 +627,21 @@ impl Kernel {
                 t <= MAX_TASKS,
                 pre.wf(),
                 self.ok(),
-                self.view() == pre.expired(t as int),
+                self.view() == pre.count_down_timeouts(t as int),
             decreases MAX_TASKS - t,
         {
             let ghost s = self.view();
-            if let Some(left) = self.limit[t] {
+            if let Some(left) = self.timeout[t] {
                 proof {
-                    assert(s.limit[t as int] == Some(left));
+                    assert(s.timeout[t as int] == Some(left));
                     assert(s.blocked.contains(t as int));
                 }
                 if left == 1 {
                     let k = self.position_of_blocked(t);
-                    self.wake(k);
+                    self.wake_blocked_at(k);
                     self.set_status(t, Status::TimedOut);
                 } else {
-                    self.limit[t] = Some(left - 1);
+                    self.timeout[t] = Some(left - 1);
                     proof {
                         let now = self.view();
                         assert(now.blocked =~= s.blocked);
@@ -702,16 +702,16 @@ impl Kernel {
         k
     }
 
-    fn sem_take(&mut self, i: usize, limit: Limit)
+    fn sem_take(&mut self, i: usize, timeout: Timeout)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            sem_take(old(self).view(), i, limit, final(self).view()),
+            sem_take(old(self).view(), i, timeout, final(self).view()),
     {
         let ghost pre = self.view();
         if i >= MAX_SEMAPHORES || self.sched.current() == IDLE {
-            self.finish(Status::Refused);
+            self.set_current_status(Status::Refused);
         } else if self.semaphores[i] > 0 {
             self.semaphores[i] = self.semaphores[i] - 1;
             proof {
@@ -722,9 +722,9 @@ impl Kernel {
                     assert(wait_ok(pre, t));
                 }
             }
-            self.finish(Status::Done);
+            self.set_current_status(Status::Done);
         } else {
-            self.wait_for(Wait::Semaphore(i), 0, limit);
+            self.wait_for(Wait::Semaphore(i), 0, timeout);
         }
     }
 
@@ -744,7 +744,7 @@ impl Kernel {
         }
         match self.next_waiter(Wait::Semaphore(i)) {
             Some(k) => {
-                self.wake(k);
+                self.wake_blocked_at(k);
                 proof {
                     assert(pre.is_next_waiter(Wait::Semaphore(i), k as int));
                 }
@@ -773,9 +773,9 @@ impl Kernel {
             sem_give(old(self).view(), i, final(self).view()),
     {
         if self.sched.current() != IDLE && self.signal(i) {
-            self.finish(Status::Done);
+            self.set_current_status(Status::Done);
         } else {
-            self.finish(Status::Refused);
+            self.set_current_status(Status::Refused);
         }
     }
 
@@ -803,27 +803,27 @@ impl Kernel {
         }
     }
 
-    fn lock(&mut self, m: usize, limit: Limit)
+    fn lock(&mut self, m: usize, timeout: Timeout)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            lock(old(self).view(), m, limit, final(self).view()),
+            lock(old(self).view(), m, timeout, final(self).view()),
     {
         let c = self.sched.current();
         if m >= MAX_MUTEXES || c == IDLE {
-            self.finish(Status::Refused);
+            self.set_current_status(Status::Refused);
             return;
         }
         match self.owners[m] {
             None => {
                 self.set_owner(m, Some(c));
-                self.finish(Status::Done);
+                self.set_current_status(Status::Done);
             },
             Some(o) => if o == c {
-                self.finish(Status::Refused);
+                self.set_current_status(Status::Refused);
             } else {
-                self.wait_for(Wait::Mutex(m), 0, limit);
+                self.wait_for(Wait::Mutex(m), 0, timeout);
             },
         }
     }
@@ -842,21 +842,21 @@ impl Kernel {
             None => false,
         };
         if !held {
-            self.finish(Status::Refused);
+            self.set_current_status(Status::Refused);
             return;
         }
         match self.next_waiter(Wait::Mutex(m)) {
             Some(k) => {
-                let t = self.wake(k);
+                let t = self.wake_blocked_at(k);
                 self.set_owner(m, Some(t));
-                self.finish(Status::Done);
+                self.set_current_status(Status::Done);
                 proof {
                     assert(pre.is_next_waiter(Wait::Mutex(m), k as int));
                 }
             },
             None => {
                 self.set_owner(m, None);
-                self.finish(Status::Done);
+                self.set_current_status(Status::Done);
             },
         }
     }
@@ -877,7 +877,7 @@ impl Kernel {
         }
         match self.next_waiter(Wait::Message(q)) {
             Some(k) => {
-                let t = self.wake(k);
+                let t = self.wake_blocked_at(k);
                 self.set_message(t, message);
                 proof {
                     assert(pre.is_next_waiter(Wait::Message(q), k as int));
@@ -903,33 +903,33 @@ impl Kernel {
         true
     }
 
-    fn send(&mut self, q: usize, message: usize, limit: Limit)
+    fn send(&mut self, q: usize, message: usize, timeout: Timeout)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            send(old(self).view(), q, message, limit, final(self).view()),
+            send(old(self).view(), q, message, timeout, final(self).view()),
     {
         if q >= MAX_QUEUES || self.sched.current() == IDLE {
-            self.finish(Status::Refused);
+            self.set_current_status(Status::Refused);
         } else if self.post_message(q, message) {
-            self.finish(Status::Done);
+            self.set_current_status(Status::Done);
         } else {
-            self.wait_for(Wait::Room(q), message, limit);
+            self.wait_for(Wait::Room(q), message, timeout);
         }
     }
 
-    fn receive(&mut self, q: usize, limit: Limit)
+    fn receive(&mut self, q: usize, timeout: Timeout)
         requires
             old(self).wf(),
         ensures
             final(self).ok(),
-            receive(old(self).view(), q, limit, final(self).view()),
+            receive(old(self).view(), q, timeout, final(self).view()),
     {
         let ghost pre = self.view();
         let c = self.sched.current();
         if q >= MAX_QUEUES || c == IDLE {
-            self.finish(Status::Refused);
+            self.set_current_status(Status::Refused);
             return;
         }
         let mut ring = self.queues[q];
@@ -937,7 +937,7 @@ impl Kernel {
             assert(ring.view() == pre.queues[q as int]);
         }
         if ring.len() == 0 {
-            self.wait_for(Wait::Message(q), 0, limit);
+            self.wait_for(Wait::Message(q), 0, timeout);
             return;
         }
         proof {
@@ -954,7 +954,7 @@ impl Kernel {
                     assert(pre.blocked.contains(t));
                     assert(wait_ok(pre, t));
                 }
-                let t = self.wake(k);
+                let t = self.wake_blocked_at(k);
                 let ghost woken = self.view();
                 ring.push(self.message[t]);
                 self.queues[q] = ring;
@@ -967,7 +967,7 @@ impl Kernel {
                     self.lemma_queue_changed(woken, q as int);
                 }
                 self.set_message(c, first);
-                self.finish(Status::Done);
+                self.set_current_status(Status::Done);
                 proof {
                     assert(pre.is_next_waiter(Wait::Room(q), k as int));
                 }
@@ -980,7 +980,7 @@ impl Kernel {
                     self.lemma_queue_changed(pre, q as int);
                 }
                 self.set_message(c, first);
-                self.finish(Status::Done);
+                self.set_current_status(Status::Done);
             },
         }
     }
@@ -989,7 +989,7 @@ impl Kernel {
 
     /// Set every priority to exactly what `inherited` demands: start from the
     /// assigned ones, then raise holders to their waiters until nothing changes.
-    fn inherit(&mut self)
+    fn update_inherited_priorities(&mut self)
         requires
             old(self).ok(),
         ensures
@@ -1019,8 +1019,8 @@ impl Kernel {
         }
         proof {
             let s = self.view();
-            assert forall|u: int| 0 <= u < n implies #[trigger] justified(pre, s.sched.prio, u) by {
-                assert(chain(pre.wait, pre.owners, u, 0) == Some(u));
+            assert forall|u: int| 0 <= u < n implies #[trigger] priority_has_source(pre, s.sched.prio, u) by {
+                assert(nth_blocking_owner(pre.wait, pre.owners, u, 0) == Some(u));
             }
         }
         let mut changed = true;
@@ -1030,9 +1030,9 @@ impl Kernel {
                 pre.ok(),
                 self.boosting(pre),
                 forall|u: int| 0 <= u < n ==> pre.base[u] <= #[trigger] self.view().sched.prio[u],
-                forall|u: int| 0 <= u < n ==> #[trigger] justified(pre, self.view().sched.prio, u),
+                forall|u: int| 0 <= u < n ==> #[trigger] priority_has_source(pre, self.view().sched.prio, u),
                 !changed ==> forall|w: int|
-                    0 <= w < n ==> (#[trigger] holder(pre.wait, pre.owners, w) matches Some(o) ==> self.view().sched.prio[w]
+                    0 <= w < n ==> (#[trigger] blocking_owner(pre.wait, pre.owners, w) matches Some(o) ==> self.view().sched.prio[w]
                         <= self.view().sched.prio[o]),
             decreases headroom(self.view().sched.prio, n as int), (if changed { 1int } else { 0int }),
         {
@@ -1051,7 +1051,7 @@ impl Kernel {
                     pre.ok(),
                     self.boosting(pre),
                     forall|u: int| 0 <= u < n ==> pre.base[u] <= #[trigger] self.view().sched.prio[u],
-                    forall|u: int| 0 <= u < n ==> #[trigger] justified(pre, self.view().sched.prio, u),
+                    forall|u: int| 0 <= u < n ==> #[trigger] priority_has_source(pre, self.view().sched.prio, u),
                     headroom(self.view().sched.prio, n as int) >= 0,
                     if changed {
                         headroom(self.view().sched.prio, n as int) < start
@@ -1059,7 +1059,7 @@ impl Kernel {
                         headroom(self.view().sched.prio, n as int) == start
                     },
                     !changed ==> forall|x: int|
-                        0 <= x < w ==> (#[trigger] holder(pre.wait, pre.owners, x) matches Some(o) ==> self.view().sched.prio[x]
+                        0 <= x < w ==> (#[trigger] blocking_owner(pre.wait, pre.owners, x) matches Some(o) ==> self.view().sched.prio[x]
                             <= self.view().sched.prio[o]),
                 decreases n - w,
             {
@@ -1069,7 +1069,7 @@ impl Kernel {
                     }
                     if let Some(o) = self.owners[m] {
                         proof {
-                            assert(holder(pre.wait, pre.owners, w as int) == Some(o as int));
+                            assert(blocking_owner(pre.wait, pre.owners, w as int) == Some(o as int));
                             assert(pre.owners[m as int] == Some(o));
                         }
                         let p = self.sched.priority(w);
@@ -1081,13 +1081,13 @@ impl Kernel {
                                 let now = self.view().sched.prio;
                                 lemma_headroom_update(prio, o as int, p as int, n as int);
                                 lemma_headroom(now, n as int);
-                                assert(justified(pre, prio, w as int));
+                                assert(priority_has_source(pre, prio, w as int));
                                 let (x, k) = choose|x: int, k: nat|
-                                    0 <= x < prio.len() && #[trigger] chain(pre.wait, pre.owners, x, k) == Some(w as int)
+                                    0 <= x < prio.len() && #[trigger] nth_blocking_owner(pre.wait, pre.owners, x, k) == Some(w as int)
                                         && pre.base[x] == prio[w as int];
-                                assert(chain(pre.wait, pre.owners, x, k + 1) == Some(o as int));
-                                assert forall|u: int| 0 <= u < n implies #[trigger] justified(pre, now, u) by {
-                                    assert(justified(pre, prio, u));
+                                assert(nth_blocking_owner(pre.wait, pre.owners, x, k + 1) == Some(o as int));
+                                assert forall|u: int| 0 <= u < n implies #[trigger] priority_has_source(pre, now, u) by {
+                                    assert(priority_has_source(pre, prio, u));
                                     if u != o {
                                         assert(now[u] == prio[u]);
                                     }
@@ -1101,8 +1101,8 @@ impl Kernel {
         }
         proof {
             let s = self.view();
-            assert forall|u: int| 0 <= u < n implies #[trigger] justified(s, s.sched.prio, u) by {
-                assert(justified(pre, s.sched.prio, u));
+            assert forall|u: int| 0 <= u < n implies #[trigger] priority_has_source(s, s.sched.prio, u) by {
+                assert(priority_has_source(pre, s.sched.prio, u));
             }
         }
     }

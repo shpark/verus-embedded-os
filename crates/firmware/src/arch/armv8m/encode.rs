@@ -24,5 +24,5 @@ const fn encode(op: Op) -> u32 {
     first | second << 16
 }
 
-pub const SAVE: [u32; V8M_SAVE] = encode_program!(context::v8m_save, V8M_SAVE);
-pub const RESTORE: [u32; V8M_RESTORE] = encode_program!(context::v8m_restore, V8M_RESTORE);
+pub const SAVE: [u32; V8M_SAVE] = encode_program!(context::v8m_save_op, V8M_SAVE);
+pub const RESTORE: [u32; V8M_RESTORE] = encode_program!(context::v8m_restore_op, V8M_RESTORE);

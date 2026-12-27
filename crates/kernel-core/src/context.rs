@@ -156,7 +156,7 @@ pub const ARM64_SAVE_AREA: usize = 35;
 
 /// RISC-V, base `x31`. The trap handler has exchanged `x31` and `mscratch`.
 /// `x0` is constant, so word 0 is not used.
-pub open spec fn riscv_save_spec(i: int) -> Op {
+pub open spec fn riscv_save_op_spec(i: int) -> Op {
     if i < 30 {
         Op::Store { reg: (i + 1) as usize, slot: (i + 1) as usize }
     } else if i == 30 {
@@ -176,11 +176,11 @@ pub open spec fn riscv_save_spec(i: int) -> Op {
 
 pub const RISCV_SAVE: usize = 36;
 
-pub const fn riscv_save(i: usize) -> (op: Op)
+pub const fn riscv_save_op(i: usize) -> (op: Op)
     requires
         i < RISCV_SAVE,
     ensures
-        op == riscv_save_spec(i as int),
+        op == riscv_save_op_spec(i as int),
 {
     match i {
         30 => Op::ReadSys { reg: 1, sys: Sys::Scratch },
@@ -194,7 +194,7 @@ pub const fn riscv_save(i: usize) -> (op: Op)
 }
 
 /// RISC-V, base `x31`, which is loaded last.
-pub open spec fn riscv_restore_spec(i: int) -> Op {
+pub open spec fn riscv_restore_op_spec(i: int) -> Op {
     if i == 0 {
         Op::Load { reg: 1, slot: PC }
     } else if i == 1 {
@@ -212,11 +212,11 @@ pub open spec fn riscv_restore_spec(i: int) -> Op {
 
 pub const RISCV_RESTORE: usize = 36;
 
-pub const fn riscv_restore(i: usize) -> (op: Op)
+pub const fn riscv_restore_op(i: usize) -> (op: Op)
     requires
         i < RISCV_RESTORE,
     ensures
-        op == riscv_restore_spec(i as int),
+        op == riscv_restore_op_spec(i as int),
 {
     match i {
         0 => Op::Load { reg: 1, slot: PC },
@@ -230,7 +230,7 @@ pub const fn riscv_restore(i: usize) -> (op: Op)
 
 /// arm64, base `sp` (number 31), which is `sp_el1`. Word 31 holds the task's
 /// stack pointer, `sp_el0`.
-pub open spec fn arm64_save_spec(i: int) -> Op {
+pub open spec fn arm64_save_op_spec(i: int) -> Op {
     if i < 31 {
         Op::Store { reg: i as usize, slot: i as usize }
     } else if i == 31 {
@@ -254,11 +254,11 @@ pub open spec fn arm64_save_spec(i: int) -> Op {
 
 pub const ARM64_SAVE: usize = 39;
 
-pub const fn arm64_save(i: usize) -> (op: Op)
+pub const fn arm64_save_op(i: usize) -> (op: Op)
     requires
         i < ARM64_SAVE,
     ensures
-        op == arm64_save_spec(i as int),
+        op == arm64_save_op_spec(i as int),
 {
     match i {
         31 => Op::ReadSys { reg: 0, sys: Sys::Sp },
@@ -274,7 +274,7 @@ pub const fn arm64_save(i: usize) -> (op: Op)
 }
 
 /// arm64, base `sp`, which keeps pointing to the save area while the task runs.
-pub open spec fn arm64_restore_spec(i: int) -> Op {
+pub open spec fn arm64_restore_op_spec(i: int) -> Op {
     if i == 0 {
         Op::Load { reg: 0, slot: 31 }
     } else if i == 1 {
@@ -298,11 +298,11 @@ pub open spec fn arm64_restore_spec(i: int) -> Op {
 
 pub const ARM64_RESTORE: usize = 39;
 
-pub const fn arm64_restore(i: usize) -> (op: Op)
+pub const fn arm64_restore_op(i: usize) -> (op: Op)
     requires
         i < ARM64_RESTORE,
     ensures
-        op == arm64_restore_spec(i as int),
+        op == arm64_restore_op_spec(i as int),
 {
     match i {
         0 => Op::Load { reg: 0, slot: 31 },
@@ -334,7 +334,7 @@ pub const V8M_CONTROL: usize = 11;
 pub const V8M_SAVE_AREA: usize = 12;
 
 /// Armv8-M, base `r0`.
-pub open spec fn v8m_save_spec(i: int) -> Op {
+pub open spec fn v8m_save_op_spec(i: int) -> Op {
     if i < 8 {
         Op::Store { reg: (i + 4) as usize, slot: i as usize }
     } else if i == 8 {
@@ -348,11 +348,11 @@ pub open spec fn v8m_save_spec(i: int) -> Op {
 
 pub const V8M_SAVE: usize = 11;
 
-pub const fn v8m_save(i: usize) -> (op: Op)
+pub const fn v8m_save_op(i: usize) -> (op: Op)
     requires
         i < V8M_SAVE,
     ensures
-        op == v8m_save_spec(i as int),
+        op == v8m_save_op_spec(i as int),
 {
     match i {
         8 => Op::ReadSys { reg: 1, sys: Sys::Sp },
@@ -364,7 +364,7 @@ pub const fn v8m_save(i: usize) -> (op: Op)
 
 /// Armv8-M, base `r0`. The limit is set before the stack pointer, which must
 /// never be below it.
-pub open spec fn v8m_restore_spec(i: int) -> Op {
+pub open spec fn v8m_restore_op_spec(i: int) -> Op {
     if i < 8 {
         Op::Load { reg: (i + 4) as usize, slot: i as usize }
     } else if i == 8 {
@@ -386,11 +386,11 @@ pub open spec fn v8m_restore_spec(i: int) -> Op {
 
 pub const V8M_RESTORE: usize = 15;
 
-pub const fn v8m_restore(i: usize) -> (op: Op)
+pub const fn v8m_restore_op(i: usize) -> (op: Op)
     requires
         i < V8M_RESTORE,
     ensures
-        op == v8m_restore_spec(i as int),
+        op == v8m_restore_op_spec(i as int),
 {
     match i {
         8 => Op::Load { reg: 1, slot: V8M_SP_LIMIT },
@@ -407,27 +407,27 @@ pub const fn v8m_restore(i: usize) -> (op: Op)
 // ---- What the programs achieve ----------------------------------------------
 
 pub open spec fn after_riscv_save(m: Machine, width: int) -> Machine {
-    run(m, |i: int| riscv_save_spec(i), RISCV_SAVE as int, 31, width)
+    run(m, |i: int| riscv_save_op_spec(i), RISCV_SAVE as int, 31, width)
 }
 
 pub open spec fn after_riscv_restore(m: Machine, width: int) -> Machine {
-    run(m, |i: int| riscv_restore_spec(i), RISCV_RESTORE as int, 31, width)
+    run(m, |i: int| riscv_restore_op_spec(i), RISCV_RESTORE as int, 31, width)
 }
 
 pub open spec fn after_arm64_save(m: Machine) -> Machine {
-    run(m, |i: int| arm64_save_spec(i), ARM64_SAVE as int, 31, 8)
+    run(m, |i: int| arm64_save_op_spec(i), ARM64_SAVE as int, 31, 8)
 }
 
 pub open spec fn after_arm64_restore(m: Machine) -> Machine {
-    run(m, |i: int| arm64_restore_spec(i), ARM64_RESTORE as int, 31, 8)
+    run(m, |i: int| arm64_restore_op_spec(i), ARM64_RESTORE as int, 31, 8)
 }
 
 pub open spec fn after_v8m_save(m: Machine) -> Machine {
-    run(m, |i: int| v8m_save_spec(i), V8M_SAVE as int, 0, 4)
+    run(m, |i: int| v8m_save_op_spec(i), V8M_SAVE as int, 0, 4)
 }
 
 pub open spec fn after_v8m_restore(m: Machine) -> Machine {
-    run(m, |i: int| v8m_restore_spec(i), V8M_RESTORE as int, 0, 4)
+    run(m, |i: int| v8m_restore_op_spec(i), V8M_RESTORE as int, 0, 4)
 }
 
 /// A RISC-V task goes on exactly where a trap stopped it. `trap` is the machine
@@ -585,7 +585,7 @@ proof fn lemma_riscv_save(m: Machine, n: int, width: int)
         0 <= n <= RISCV_SAVE,
     ensures
         ({
-            let e = run(m, |i: int| riscv_save_spec(i), n, 31, width);
+            let e = run(m, |i: int| riscv_save_op_spec(i), n, 31, width);
             let area = (m.regs)(31);
             &&& e.sys == m.sys
             &&& forall|r: int| r != 1 ==> #[trigger] (e.regs)(r) == (m.regs)(r)
@@ -603,14 +603,14 @@ proof fn lemma_riscv_save(m: Machine, n: int, width: int)
 {
     if n > 0 {
         lemma_riscv_save(m, n - 1, width);
-        if let Op::Store { slot, .. } = riscv_save_spec(n - 1) {
+        if let Op::Store { slot, .. } = riscv_save_op_spec(n - 1) {
             lemma_address((m.regs)(31), slot as int, SAVE_AREA as int, width);
         }
-        let old = run(m, |i: int| riscv_save_spec(i), n - 1, 31, width);
-        let new = run(m, |i: int| riscv_save_spec(i), n, 31, width);
+        let old = run(m, |i: int| riscv_save_op_spec(i), n - 1, 31, width);
+        let new = run(m, |i: int| riscv_save_op_spec(i), n, 31, width);
         let area = (m.regs)(31);
-        assert(new == step(old, riscv_save_spec(n - 1), 31, width));
-        if let Op::Store { slot, reg } = riscv_save_spec(n - 1) {
+        assert(new == step(old, riscv_save_op_spec(n - 1), 31, width));
+        if let Op::Store { slot, reg } = riscv_save_op_spec(n - 1) {
             assert(0 <= slot < SAVE_AREA);
             assert forall|k: int| 0 <= k < SAVE_AREA implies #[trigger] word(new, area, k, width) == if k == slot {
                 (old.regs)(reg as int)
@@ -633,7 +633,7 @@ proof fn lemma_riscv_restore(m: Machine, n: int, width: int)
         0 <= n <= RISCV_RESTORE,
     ensures
         ({
-            let e = run(m, |i: int| riscv_restore_spec(i), n, 31, width);
+            let e = run(m, |i: int| riscv_restore_op_spec(i), n, 31, width);
             let area = (m.regs)(31);
             &&& e.mem == m.mem
             &&& n < 36 ==> (e.regs)(31) == area
@@ -648,7 +648,7 @@ proof fn lemma_riscv_restore(m: Machine, n: int, width: int)
 {
     if n > 0 {
         lemma_riscv_restore(m, n - 1, width);
-        if let Op::Load { slot, .. } = riscv_restore_spec(n - 1) {
+        if let Op::Load { slot, .. } = riscv_restore_op_spec(n - 1) {
             lemma_address((m.regs)(31), slot as int, SAVE_AREA as int, width);
         }
     }
@@ -660,7 +660,7 @@ proof fn lemma_arm64_save(m: Machine, n: int)
         0 <= n <= ARM64_SAVE,
     ensures
         ({
-            let e = run(m, |i: int| arm64_save_spec(i), n, 31, 8);
+            let e = run(m, |i: int| arm64_save_op_spec(i), n, 31, 8);
             let area = (m.regs)(31);
             &&& e.sys == m.sys
             &&& forall|r: int| r != 0 ==> #[trigger] (e.regs)(r) == (m.regs)(r)
@@ -680,14 +680,14 @@ proof fn lemma_arm64_save(m: Machine, n: int)
 {
     if n > 0 {
         lemma_arm64_save(m, n - 1);
-        if let Op::Store { slot, .. } = arm64_save_spec(n - 1) {
+        if let Op::Store { slot, .. } = arm64_save_op_spec(n - 1) {
             lemma_address((m.regs)(31), slot as int, ARM64_SAVE_AREA as int, 8);
         }
-        let old = run(m, |i: int| arm64_save_spec(i), n - 1, 31, 8);
-        let new = run(m, |i: int| arm64_save_spec(i), n, 31, 8);
+        let old = run(m, |i: int| arm64_save_op_spec(i), n - 1, 31, 8);
+        let new = run(m, |i: int| arm64_save_op_spec(i), n, 31, 8);
         let area = (m.regs)(31);
-        assert(new == step(old, arm64_save_spec(n - 1), 31, 8));
-        if let Op::Store { slot, reg } = arm64_save_spec(n - 1) {
+        assert(new == step(old, arm64_save_op_spec(n - 1), 31, 8));
+        if let Op::Store { slot, reg } = arm64_save_op_spec(n - 1) {
             assert(0 <= slot < ARM64_SAVE_AREA);
             assert forall|k: int| 0 <= k < ARM64_SAVE_AREA implies #[trigger] word(new, area, k, 8) == if k == slot {
                 (old.regs)(reg as int)
@@ -710,7 +710,7 @@ proof fn lemma_arm64_restore(m: Machine, n: int)
         0 <= n <= ARM64_RESTORE,
     ensures
         ({
-            let e = run(m, |i: int| arm64_restore_spec(i), n, 31, 8);
+            let e = run(m, |i: int| arm64_restore_op_spec(i), n, 31, 8);
             let area = (m.regs)(31);
             &&& e.mem == m.mem
             &&& (e.regs)(31) == area
@@ -728,7 +728,7 @@ proof fn lemma_arm64_restore(m: Machine, n: int)
 {
     if n > 0 {
         lemma_arm64_restore(m, n - 1);
-        if let Op::Load { slot, .. } = arm64_restore_spec(n - 1) {
+        if let Op::Load { slot, .. } = arm64_restore_op_spec(n - 1) {
             lemma_address((m.regs)(31), slot as int, ARM64_SAVE_AREA as int, 8);
         }
     }
@@ -740,7 +740,7 @@ proof fn lemma_v8m_save(m: Machine, n: int)
         0 <= n <= V8M_SAVE,
     ensures
         ({
-            let e = run(m, |i: int| v8m_save_spec(i), n, 0, 4);
+            let e = run(m, |i: int| v8m_save_op_spec(i), n, 0, 4);
             let area = (m.regs)(0);
             &&& e.sys == m.sys
             &&& forall|r: int| r != 1 ==> #[trigger] (e.regs)(r) == (m.regs)(r)
@@ -756,14 +756,14 @@ proof fn lemma_v8m_save(m: Machine, n: int)
 {
     if n > 0 {
         lemma_v8m_save(m, n - 1);
-        if let Op::Store { slot, .. } = v8m_save_spec(n - 1) {
+        if let Op::Store { slot, .. } = v8m_save_op_spec(n - 1) {
             lemma_address((m.regs)(0), slot as int, V8M_SAVE_AREA as int, 4);
         }
-        let old = run(m, |i: int| v8m_save_spec(i), n - 1, 0, 4);
-        let new = run(m, |i: int| v8m_save_spec(i), n, 0, 4);
+        let old = run(m, |i: int| v8m_save_op_spec(i), n - 1, 0, 4);
+        let new = run(m, |i: int| v8m_save_op_spec(i), n, 0, 4);
         let area = (m.regs)(0);
-        assert(new == step(old, v8m_save_spec(n - 1), 0, 4));
-        if let Op::Store { slot, reg } = v8m_save_spec(n - 1) {
+        assert(new == step(old, v8m_save_op_spec(n - 1), 0, 4));
+        if let Op::Store { slot, reg } = v8m_save_op_spec(n - 1) {
             assert(0 <= slot < V8M_SAVE_AREA);
             assert forall|k: int| 0 <= k < V8M_SAVE_AREA implies #[trigger] word(new, area, k, 4) == if k == slot {
                 (old.regs)(reg as int)
@@ -786,7 +786,7 @@ proof fn lemma_v8m_restore(m: Machine, n: int)
         0 <= n <= V8M_RESTORE,
     ensures
         ({
-            let e = run(m, |i: int| v8m_restore_spec(i), n, 0, 4);
+            let e = run(m, |i: int| v8m_restore_op_spec(i), n, 0, 4);
             let area = (m.regs)(0);
             &&& e.mem == m.mem
             &&& (e.regs)(0) == area
@@ -803,7 +803,7 @@ proof fn lemma_v8m_restore(m: Machine, n: int)
 {
     if n > 0 {
         lemma_v8m_restore(m, n - 1);
-        if let Op::Load { slot, .. } = v8m_restore_spec(n - 1) {
+        if let Op::Load { slot, .. } = v8m_restore_op_spec(n - 1) {
             lemma_address((m.regs)(0), slot as int, V8M_SAVE_AREA as int, 4);
         }
     }

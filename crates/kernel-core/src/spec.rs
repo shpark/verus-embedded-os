@@ -28,7 +28,7 @@ pub const MAX_QUEUES: usize = 4;
 
 /// How many ticks a call may wait. The first tick may come at any moment.
 /// Zero means not to wait at all, and `None` to wait for as long as it takes.
-pub type Limit = Option<u32>;
+pub type Timeout = Option<u32>;
 
 /// Why the kernel was entered. Objects are named by index.
 #[derive(Clone, Copy)]
@@ -40,17 +40,17 @@ pub enum Event {
     /// Sleep for this many ticks. Zero, or any sleep by the idle task, is a yield.
     Sleep(u32),
     /// Take a unit from a semaphore; block while there is none.
-    SemTake(usize, Limit),
+    SemTake(usize, Timeout),
     /// Give a unit to a semaphore.
     SemGive(usize),
     /// Acquire a mutex; block while another task holds it.
-    Lock(usize, Limit),
+    Lock(usize, Timeout),
     /// Release a mutex held by the caller.
     Unlock(usize),
     /// Append a message to a queue; block while it is full.
-    Send(usize, usize, Limit),
+    Send(usize, usize, Timeout),
     /// Take the oldest message from a queue; block while it is empty.
-    Receive(usize, Limit),
+    Receive(usize, Timeout),
     /// The running task ends, or is stopped because of a fault. Mutexes that it
     /// holds stay locked. Refused for the idle task.
     Stop,
@@ -71,7 +71,7 @@ pub enum Wait {
     /// A message in a queue.
     Message(usize),
     /// The task has stopped.
-    Forever,
+    Stopped,
 }
 
 /// Outcome of a task's last system call on an object.
@@ -81,7 +81,7 @@ pub enum Status {
     /// No such object, called from the idle task, semaphore overflow, a mutex
     /// that the caller already holds, or an unlock by a task that does not.
     Refused,
-    /// The limit passed first. The call had no effect.
+    /// The timeout passed first. The call had no effect.
     TimedOut,
 }
 
@@ -94,7 +94,7 @@ pub ghost struct State {
     /// The blocked tasks, longest wait first.
     pub blocked: Seq<int>,
     /// Ticks after which a blocked task gives up.
-    pub limit: Seq<Limit>,
+    pub timeout: Seq<Timeout>,
     /// The message a task is sending, or has received.
     pub message: Seq<usize>,
     pub status: Seq<Status>,
@@ -106,7 +106,7 @@ pub ghost struct State {
 // ---- Priority inheritance --------------------------------------------------
 
 /// The task that holds the mutex that `t` waits for.
-pub open spec fn holder(wait: Seq<Wait>, owners: Seq<Option<usize>>, t: int) -> Option<int> {
+pub open spec fn blocking_owner(wait: Seq<Wait>, owners: Seq<Option<usize>>, t: int) -> Option<int> {
     match wait[t] {
         Wait::Mutex(m) => match owners[m as int] {
             Some(o) => Some(o as int),
@@ -116,15 +116,15 @@ pub open spec fn holder(wait: Seq<Wait>, owners: Seq<Option<usize>>, t: int) -> 
     }
 }
 
-/// The task reached from `t` after `n` steps from waiter to holder.
-pub open spec fn chain(wait: Seq<Wait>, owners: Seq<Option<usize>>, t: int, n: nat) -> Option<int>
+/// The task reached from `t` after `n` steps from waiter to blocking owner.
+pub open spec fn nth_blocking_owner(wait: Seq<Wait>, owners: Seq<Option<usize>>, t: int, n: nat) -> Option<int>
     decreases n,
 {
     if n == 0 {
         Some(t)
     } else {
-        match chain(wait, owners, t, (n - 1) as nat) {
-            Some(u) => holder(wait, owners, u),
+        match nth_blocking_owner(wait, owners, t, (n - 1) as nat) {
+            Some(u) => blocking_owner(wait, owners, u),
             None => None,
         }
     }
@@ -132,9 +132,9 @@ pub open spec fn chain(wait: Seq<Wait>, owners: Seq<Option<usize>>, t: int, n: n
 
 /// `t` has the assigned priority of some task that is `t` or waits for it,
 /// directly or through a chain of mutexes.
-pub open spec fn justified(s: State, prio: Seq<int>, t: int) -> bool {
+pub open spec fn priority_has_source(s: State, prio: Seq<int>, t: int) -> bool {
     exists|w: int, n: nat|
-        0 <= w < prio.len() && #[trigger] chain(s.wait, s.owners, w, n) == Some(t) && s.base[w] == prio[t]
+        0 <= w < prio.len() && #[trigger] nth_blocking_owner(s.wait, s.owners, w, n) == Some(t) && s.base[w] == prio[t]
 }
 
 /// A task runs at the highest assigned priority among itself and all tasks
@@ -143,8 +143,8 @@ pub open spec fn justified(s: State, prio: Seq<int>, t: int) -> bool {
 pub open spec fn inherited(s: State, prio: Seq<int>) -> bool {
     &&& forall|t: int| 0 <= t < prio.len() ==> s.base[t] <= #[trigger] prio[t]
     &&& forall|w: int|
-        0 <= w < prio.len() ==> (#[trigger] holder(s.wait, s.owners, w) matches Some(o) ==> prio[w] <= prio[o])
-    &&& forall|t: int| 0 <= t < prio.len() ==> #[trigger] justified(s, prio, t)
+        0 <= w < prio.len() ==> (#[trigger] blocking_owner(s.wait, s.owners, w) matches Some(o) ==> prio[w] <= prio[o])
+    &&& forall|t: int| 0 <= t < prio.len() ==> #[trigger] priority_has_source(s, prio, t)
 }
 
 // ---- Invariant -------------------------------------------------------------
@@ -153,7 +153,7 @@ pub open spec fn inherited(s: State, prio: Seq<int>) -> bool {
 pub open spec fn wait_ok(s: State, t: int) -> bool {
     match s.wait[t] {
         Wait::Nothing => true,
-        Wait::Forever => s.limit[t] is None,
+        Wait::Stopped => s.timeout[t] is None,
         Wait::Semaphore(i) => i < MAX_SEMAPHORES && s.semaphores[i as int] == 0,
         Wait::Mutex(i) => i < MAX_MUTEXES && (s.owners[i as int] matches Some(o) && o != t),
         Wait::Room(i) => i < MAX_QUEUES && s.queues[i as int].len() == QUEUE_CAPACITY,
@@ -177,7 +177,7 @@ impl State {
         &&& self.wait.len() == MAX_TASKS
         &&& self.message.len() == MAX_TASKS
         &&& self.status.len() == MAX_TASKS
-        &&& self.limit.len() == MAX_TASKS
+        &&& self.timeout.len() == MAX_TASKS
         &&& self.base[IDLE as int] == 0
         &&& forall|t: int| 0 < t < self.tasks() ==> 0 < #[trigger] self.base[t] < NUM_PRIORITIES
         // A task waits for an object iff the scheduler has it blocked and it is in the list.
@@ -185,8 +185,8 @@ impl State {
         &&& forall|t: int| self.tasks() <= t < MAX_TASKS ==> #[trigger] self.wait[t] == Wait::Nothing
         // What a task waits for is handed to it later, so its call is not refused.
         &&& forall|t: int| 0 <= t < MAX_TASKS && #[trigger] self.wait[t] != Wait::Nothing ==> self.status[t] == Status::Done
-        // Only a blocked task has a limit, and it has not passed.
-        &&& forall|t: int| 0 <= t < MAX_TASKS ==> (#[trigger] self.limit[t] matches Some(n) ==> n > 0 && self.wait[t] != Wait::Nothing)
+        // Only a blocked task has a timeout, and it has not passed.
+        &&& forall|t: int| 0 <= t < MAX_TASKS ==> (#[trigger] self.timeout[t] matches Some(n) ==> n > 0 && self.wait[t] != Wait::Nothing)
         &&& self.blocked.no_duplicates()
         &&& forall|k: int| 0 <= k < self.blocked.len() ==> 0 <= #[trigger] self.blocked[k] < MAX_TASKS
         &&& forall|t: int| 0 <= t < MAX_TASKS ==> (#[trigger] self.blocked.contains(t) <==> self.wait[t] != Wait::Nothing)
@@ -219,7 +219,7 @@ impl State {
 
     // ---- Building blocks of `effect` ----
 
-    pub open spec fn finish(self, status: Status) -> State {
+    pub open spec fn set_current_status(self, status: Status) -> State {
         State { status: self.status.update(self.current(), status), ..self }
     }
 
@@ -239,7 +239,7 @@ impl State {
     }
 
     /// The running task blocks. `message` is what it sends, if it does.
-    pub open spec fn block(self, on: Wait, message: usize, limit: Limit) -> State {
+    pub open spec fn block(self, on: Wait, message: usize, timeout: Timeout) -> State {
         let c = self.current();
         State {
             sched: self.sched.suspended(-1),
@@ -247,39 +247,39 @@ impl State {
             blocked: self.blocked.push(c),
             message: self.message.update(c, message),
             status: self.status.update(c, Status::Done),
-            limit: self.limit.update(c, limit),
+            timeout: self.timeout.update(c, timeout),
             ..self
         }
     }
 
     /// The `k`th blocked task becomes ready.
-    pub open spec fn wake(self, k: int) -> State {
+    pub open spec fn wake_blocked_at(self, k: int) -> State {
         let t = self.blocked[k];
         State {
             sched: self.sched.unblocked(t),
             wait: self.wait.update(t, Wait::Nothing),
             blocked: self.blocked.remove(k),
-            limit: self.limit.update(t, None),
+            timeout: self.timeout.update(t, None),
             ..self
         }
     }
 
-    /// Count the limits of the tasks below `n` down by one tick. Those whose
-    /// limit passes become ready, in index order.
-    pub open spec fn expired(self, n: int) -> State
+    /// Count the timeouts of the tasks below `n` down by one tick. Those whose
+    /// timeout passes become ready, in index order.
+    pub open spec fn count_down_timeouts(self, n: int) -> State
         decreases n,
     {
         if n <= 0 {
             self
         } else {
-            let s = self.expired(n - 1);
+            let s = self.count_down_timeouts(n - 1);
             let t = n - 1;
-            match s.limit[t] {
+            match s.timeout[t] {
                 None => s,
                 Some(left) => if left == 1 {
-                    s.wake(s.blocked.index_of(t)).set_status(t, Status::TimedOut)
+                    s.wake_blocked_at(s.blocked.index_of(t)).set_status(t, Status::TimedOut)
                 } else {
-                    State { limit: s.limit.update(t, Some((left - 1) as u32)), ..s }
+                    State { timeout: s.timeout.update(t, Some((left - 1) as u32)), ..s }
                 },
             }
         }
@@ -305,18 +305,18 @@ impl State {
 // ---- Transition relation ---------------------------------------------------
 
 /// What the running task asked for is unavailable.
-pub open spec fn wait_for(pre: State, on: Wait, message: usize, limit: Limit, post: State) -> bool {
-    post == if limit == Some(0u32) {
-        pre.finish(Status::TimedOut)
+pub open spec fn wait_for(pre: State, on: Wait, message: usize, timeout: Timeout, post: State) -> bool {
+    post == if timeout == Some(0u32) {
+        pre.set_current_status(Status::TimedOut)
     } else {
-        pre.block(on, message, limit)
+        pre.block(on, message, timeout)
     }
 }
 
 /// Timed-out tasks become ready first, then those whose sleep ends, and the
 /// running task goes behind them all.
 pub open spec fn tick(pre: State, post: State) -> bool {
-    let s = pre.expired(MAX_TASKS as int);
+    let s = pre.count_down_timeouts(MAX_TASKS as int);
     post == (State { sched: s.sched.ticked(), ..s })
 }
 
@@ -335,7 +335,7 @@ pub open spec fn signal(pre: State, i: usize, post: State) -> bool {
     if !accepts(pre, Event::Signal(i)) {
         post == pre
     } else if pre.has_waiter(Wait::Semaphore(i)) {
-        exists|k: int| #[trigger] pre.is_next_waiter(Wait::Semaphore(i), k) && post == pre.wake(k)
+        exists|k: int| #[trigger] pre.is_next_waiter(Wait::Semaphore(i), k) && post == pre.wake_blocked_at(k)
     } else {
         post == (State {
             semaphores: pre.semaphores.update(i as int, (pre.semaphores[i as int] + 1) as u32),
@@ -350,95 +350,95 @@ pub open spec fn post_message(pre: State, q: usize, message: usize, post: State)
         post == pre
     } else if pre.has_waiter(Wait::Message(q)) {
         exists|k: int| #[trigger]
-            pre.is_next_waiter(Wait::Message(q), k) && post == pre.wake(k).set_message(pre.blocked[k], message)
+            pre.is_next_waiter(Wait::Message(q), k) && post == pre.wake_blocked_at(k).set_message(pre.blocked[k], message)
     } else {
         post == pre.set_queue(q as int, pre.queues[q as int].push(message))
     }
 }
 
-pub open spec fn sem_take(pre: State, i: usize, limit: Limit, post: State) -> bool {
+pub open spec fn sem_take(pre: State, i: usize, timeout: Timeout, post: State) -> bool {
     if i >= MAX_SEMAPHORES || pre.current() == IDLE {
-        post == pre.finish(Status::Refused)
+        post == pre.set_current_status(Status::Refused)
     } else if pre.semaphores[i as int] > 0 {
         post == (State {
             semaphores: pre.semaphores.update(i as int, (pre.semaphores[i as int] - 1) as u32),
             ..pre
-        }).finish(Status::Done)
+        }).set_current_status(Status::Done)
     } else {
-        wait_for(pre, Wait::Semaphore(i), 0, limit, post)
+        wait_for(pre, Wait::Semaphore(i), 0, timeout, post)
     }
 }
 
 pub open spec fn sem_give(pre: State, i: usize, post: State) -> bool {
     if pre.current() == IDLE || !accepts(pre, Event::Signal(i)) {
-        post == pre.finish(Status::Refused)
+        post == pre.set_current_status(Status::Refused)
     } else {
-        exists|mid: State| #[trigger] signal(pre, i, mid) && post == mid.finish(Status::Done)
+        exists|mid: State| #[trigger] signal(pre, i, mid) && post == mid.set_current_status(Status::Done)
     }
 }
 
-pub open spec fn lock(pre: State, m: usize, limit: Limit, post: State) -> bool {
+pub open spec fn lock(pre: State, m: usize, timeout: Timeout, post: State) -> bool {
     let c = pre.current();
     if m >= MAX_MUTEXES || c == IDLE || pre.owners[m as int] == Some(c as usize) {
-        post == pre.finish(Status::Refused)
+        post == pre.set_current_status(Status::Refused)
     } else if pre.owners[m as int] is None {
-        post == pre.set_owner(m as int, Some(c as usize)).finish(Status::Done)
+        post == pre.set_owner(m as int, Some(c as usize)).set_current_status(Status::Done)
     } else {
-        wait_for(pre, Wait::Mutex(m), 0, limit, post)
+        wait_for(pre, Wait::Mutex(m), 0, timeout, post)
     }
 }
 
 /// A released mutex goes straight to a waiter if there is one.
 pub open spec fn unlock(pre: State, m: usize, post: State) -> bool {
     if m >= MAX_MUTEXES || pre.owners[m as int] != Some(pre.current() as usize) {
-        post == pre.finish(Status::Refused)
+        post == pre.set_current_status(Status::Refused)
     } else if pre.has_waiter(Wait::Mutex(m)) {
         exists|k: int| #[trigger]
-            pre.is_next_waiter(Wait::Mutex(m), k) && post == pre.wake(k).set_owner(
+            pre.is_next_waiter(Wait::Mutex(m), k) && post == pre.wake_blocked_at(k).set_owner(
                 m as int,
                 Some(pre.blocked[k] as usize),
-            ).finish(Status::Done)
+            ).set_current_status(Status::Done)
     } else {
-        post == pre.set_owner(m as int, None).finish(Status::Done)
+        post == pre.set_owner(m as int, None).set_current_status(Status::Done)
     }
 }
 
-pub open spec fn send(pre: State, q: usize, message: usize, limit: Limit, post: State) -> bool {
+pub open spec fn send(pre: State, q: usize, message: usize, timeout: Timeout, post: State) -> bool {
     if q >= MAX_QUEUES || pre.current() == IDLE {
-        post == pre.finish(Status::Refused)
+        post == pre.set_current_status(Status::Refused)
     } else if pre.queues[q as int].len() < QUEUE_CAPACITY {
-        exists|mid: State| #[trigger] post_message(pre, q, message, mid) && post == mid.finish(Status::Done)
+        exists|mid: State| #[trigger] post_message(pre, q, message, mid) && post == mid.set_current_status(Status::Done)
     } else {
-        wait_for(pre, Wait::Room(q), message, limit, post)
+        wait_for(pre, Wait::Room(q), message, timeout, post)
     }
 }
 
 /// Taking a message from a full queue lets a waiting sender append its own.
-pub open spec fn receive(pre: State, q: usize, limit: Limit, post: State) -> bool {
+pub open spec fn receive(pre: State, q: usize, timeout: Timeout, post: State) -> bool {
     if q >= MAX_QUEUES || pre.current() == IDLE {
-        post == pre.finish(Status::Refused)
+        post == pre.set_current_status(Status::Refused)
     } else if pre.queues[q as int].len() == 0 {
-        wait_for(pre, Wait::Message(q), 0, limit, post)
+        wait_for(pre, Wait::Message(q), 0, timeout, post)
     } else {
         let messages = pre.queues[q as int];
         let rest = messages.subrange(1, messages.len() as int);
         if pre.has_waiter(Wait::Room(q)) {
             exists|k: int| #[trigger]
-                pre.is_next_waiter(Wait::Room(q), k) && post == pre.wake(k).set_queue(
+                pre.is_next_waiter(Wait::Room(q), k) && post == pre.wake_blocked_at(k).set_queue(
                     q as int,
                     rest.push(pre.message[pre.blocked[k]]),
-                ).set_message(pre.current(), messages[0]).finish(Status::Done)
+                ).set_message(pre.current(), messages[0]).set_current_status(Status::Done)
         } else {
-            post == pre.set_queue(q as int, rest).set_message(pre.current(), messages[0]).finish(Status::Done)
+            post == pre.set_queue(q as int, rest).set_message(pre.current(), messages[0]).set_current_status(Status::Done)
         }
     }
 }
 
 pub open spec fn stop(pre: State, post: State) -> bool {
     post == if pre.current() == IDLE {
-        pre.finish(Status::Refused)
+        pre.set_current_status(Status::Refused)
     } else {
-        pre.block(Wait::Forever, 0, None)
+        pre.block(Wait::Stopped, 0, None)
     }
 }
 
@@ -452,12 +452,12 @@ pub open spec fn effect(pre: State, event: Event, post: State) -> bool {
         } else {
             post == (State { sched: pre.sched.yielded(), ..pre })
         },
-        Event::SemTake(i, limit) => sem_take(pre, i, limit, post),
+        Event::SemTake(i, timeout) => sem_take(pre, i, timeout, post),
         Event::SemGive(i) => sem_give(pre, i, post),
-        Event::Lock(m, limit) => lock(pre, m, limit, post),
+        Event::Lock(m, timeout) => lock(pre, m, timeout, post),
         Event::Unlock(m) => unlock(pre, m, post),
-        Event::Send(q, message, limit) => send(pre, q, message, limit, post),
-        Event::Receive(q, limit) => receive(pre, q, limit, post),
+        Event::Send(q, message, timeout) => send(pre, q, message, timeout, post),
+        Event::Receive(q, timeout) => receive(pre, q, timeout, post),
         Event::Stop => stop(pre, post),
         Event::Signal(i) => signal(pre, i, post),
         Event::Post(q, message) => post_message(pre, q, message, post),
@@ -466,7 +466,7 @@ pub open spec fn effect(pre: State, event: Event, post: State) -> bool {
 
 /// Between `mid` and `post`, only priorities and the running task change:
 /// to exactly what inheritance and the scheduler demand.
-pub open spec fn settle(mid: State, post: State) -> bool {
+pub open spec fn reschedule(mid: State, post: State) -> bool {
     &&& post == (State {
         sched: sched::State { prio: post.sched.prio, current: post.sched.current, ..mid.sched },
         ..mid
@@ -477,7 +477,7 @@ pub open spec fn settle(mid: State, post: State) -> bool {
 }
 
 pub open spec fn next(pre: State, event: Event, post: State) -> bool {
-    exists|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post)
+    exists|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post)
 }
 
 // ---- Before the first task runs ---------------------------------------------
@@ -490,7 +490,7 @@ impl State {
             base: Seq::new(MAX_TASKS as nat, |t: int| 0usize),
             wait: Seq::new(MAX_TASKS as nat, |t: int| Wait::Nothing),
             blocked: Seq::empty(),
-            limit: Seq::new(MAX_TASKS as nat, |t: int| None),
+            timeout: Seq::new(MAX_TASKS as nat, |t: int| None),
             message: Seq::new(MAX_TASKS as nat, |t: int| 0usize),
             status: Seq::new(MAX_TASKS as nat, |t: int| Status::Done),
             semaphores: Seq::new(MAX_SEMAPHORES as nat, |i: int| 0u32),

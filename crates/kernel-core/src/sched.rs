@@ -212,9 +212,9 @@ pub struct Sched {
     prio: [usize; MAX_TASKS],
     sleep: [u32; MAX_TASKS],
     blocked: [bool; MAX_TASKS],
-    /// The first `ready` entries are the ready queue.
+    /// The first `ready_len` entries are the ready queue.
     queue: [usize; MAX_TASKS],
-    ready: usize,
+    ready_len: usize,
     current: usize,
 }
 
@@ -223,13 +223,13 @@ impl Sched {
         State {
             prio: Seq::new(self.count as nat, |i: int| self.prio@[i] as int),
             sleep: Seq::new(self.count as nat, |i: int| if self.blocked@[i] { -1 } else { self.sleep@[i] as int }),
-            queue: Seq::new(self.ready as nat, |i: int| self.queue@[i] as int),
+            queue: Seq::new(self.ready_len as nat, |i: int| self.queue@[i] as int),
             current: self.current as int,
         }
     }
 
     pub closed spec fn sizes_ok(self) -> bool {
-        self.count <= MAX_TASKS && self.ready <= MAX_TASKS
+        self.count <= MAX_TASKS && self.ready_len <= MAX_TASKS
     }
 
     pub open spec fn ok(self) -> bool {
@@ -259,7 +259,7 @@ impl Sched {
             sleep: [0; MAX_TASKS],
             blocked: [false; MAX_TASKS],
             queue: [0; MAX_TASKS],
-            ready: 1,
+            ready_len: 1,
             current: IDLE,
         };
         proof {
@@ -353,8 +353,8 @@ impl Sched {
         self.sleep[t] = 0;
         self.blocked[t] = false;
         self.count = t + 1;
-        self.queue[self.ready] = t;
-        self.ready = self.ready + 1;
+        self.queue[self.ready_len] = t;
+        self.ready_len = self.ready_len + 1;
         proof {
             let b = self.view();
             assert(b.prio =~= a.prio.push(level as int));
@@ -522,9 +522,9 @@ impl Sched {
             invariant
                 self.wf(),
                 self.view().queue.contains(self.view().current),
-                k < self.ready,
+                k < self.ready_len,
                 forall|j: int| 0 <= j < k ==> self.view().queue[j] != self.view().current,
-            decreases self.ready - k,
+            decreases self.ready_len - k,
         {
             proof {
                 let w = choose|w: int| 0 <= w < self.view().queue.len() && self.view().queue[w] == self.view().current;
@@ -547,18 +547,18 @@ impl Sched {
         let ghost q0 = self.queue@;
         let ghost pre = self.view();
         let mut i = k;
-        while i + 1 < self.ready
+        while i + 1 < self.ready_len
             invariant
-                k <= i < self.ready <= MAX_TASKS,
+                k <= i < self.ready_len <= MAX_TASKS,
                 self.count <= MAX_TASKS,
-                self.ready == pre.queue.len(),
+                self.ready_len == pre.queue.len(),
                 self.view().prio == pre.prio,
                 self.view().sleep == pre.sleep,
                 self.view().current == pre.current,
                 q0.len() == MAX_TASKS,
                 forall|j: int| 0 <= j < i ==> self.queue@[j] == (if j < k { q0[j] } else { q0[j + 1] }),
                 forall|j: int| i <= j < MAX_TASKS ==> #[trigger] self.queue@[j] == q0[j],
-            decreases self.ready - i,
+            decreases self.ready_len - i,
         {
             self.queue[i] = self.queue[i + 1];
             i = i + 1;
@@ -567,7 +567,7 @@ impl Sched {
                 assert(self.view().sleep =~= pre.sleep);
             }
         }
-        self.ready = self.ready - 1;
+        self.ready_len = self.ready_len - 1;
         proof {
             assert(self.view().queue =~= pre.queue.remove(k as int));
             assert(self.view().prio =~= pre.prio);
@@ -584,8 +584,8 @@ impl Sched {
             final(self).view() == (State { queue: old(self).view().queue.push(t as int), ..old(self).view() }),
     {
         let ghost pre = self.view();
-        self.queue[self.ready] = t;
-        self.ready = self.ready + 1;
+        self.queue[self.ready_len] = t;
+        self.ready_len = self.ready_len + 1;
         proof {
             assert(self.view().queue =~= pre.queue.push(t as int));
             assert(self.view().prio =~= pre.prio);
@@ -669,16 +669,16 @@ impl Sched {
         }
         let mut best = 0;
         let mut i = 1;
-        while i < self.ready
+        while i < self.ready_len
             invariant
                 self.view() == pre,
                 self.sizes_ok(),
                 pre.ok(),
-                best < i <= self.ready,
-                self.ready == pre.queue.len(),
+                best < i <= self.ready_len,
+                self.ready_len == pre.queue.len(),
                 forall|j: int| 0 <= j < i ==> pre.prio[#[trigger] pre.queue[j]] <= pre.prio[pre.queue[best as int]],
                 forall|j: int| 0 <= j < best ==> pre.prio[#[trigger] pre.queue[j]] < pre.prio[pre.queue[best as int]],
-            decreases self.ready - i,
+            decreases self.ready_len - i,
         {
             proof {
                 assert(0 <= pre.queue[i as int] < pre.prio.len());

@@ -225,13 +225,13 @@ pub fn covered(range: Range) -> (r: bool)
 
 /// What the regions of a task say about an address.
 pub open spec fn access_at(regions: Seq<(Range, Access)>, a: int) -> Option<Access> {
-    if regions[0].0.has(a) {
+    if regions[0].0.contains(a) {
         Some(regions[0].1)
-    } else if regions[1].0.has(a) {
+    } else if regions[1].0.contains(a) {
         Some(regions[1].1)
-    } else if regions[2].0.has(a) {
+    } else if regions[2].0.contains(a) {
         Some(regions[2].1)
-    } else if regions[3].0.has(a) {
+    } else if regions[3].0.contains(a) {
         Some(regions[3].1)
     } else {
         None
@@ -429,13 +429,13 @@ pub fn level3(index: usize, image: Range, regions: &[(Range, Access); 4]) -> (e:
         index < ENTRIES,
     ensures
         page_right(e, RAM + PAGE * index, access_at(regions@, RAM + PAGE * index)),
-        image.has(RAM + PAGE * index) ==> e & 3 == 3,
+        image.contains(RAM + PAGE * index) ==> e & 3 == 3,
 {
     assert(0u64 & 3 == 0) by (bit_vector);
     let address = RAM + PAGE * index;
     let inside = |r: Range| -> (b: bool)
         ensures
-            b == r.has(address as int),
+            b == r.contains(address as int),
         { r.start <= address && address < r.end };
     let access = if inside(regions[0].0) {
         Some(regions[0].1)
@@ -496,7 +496,7 @@ pub open spec fn in_memory(memory: spec_fn(int) -> u64, at: (int, int, int), wor
 /// What the regions must be like for tables to express them.
 pub open spec fn expressible(regions: Seq<(Range, Access)>) -> bool {
     &&& regions.len() == 4
-    &&& forall|i: int| 0 <= i < 4 ==> (#[trigger] regions[i]).0.natural(PAGE as int) && covered_spec(regions[i].0)
+    &&& forall|i: int| 0 <= i < 4 ==> (#[trigger] regions[i]).0.is_naturally_aligned(PAGE as int) && covered_spec(regions[i].0)
     &&& disjoint(regions)
 }
 
@@ -516,7 +516,7 @@ pub proof fn tables_allow_the_regions(
         level3_gives(words, regions),
         expressible(regions),
     ensures
-        tables_allow(memory, at.0, a, how) == granted(regions, a, how),
+        tables_allow(memory, at.0, a, how) == regions_permit(regions, a, how),
         translate(memory, at.0, a) matches Some(m) ==> m.to == a && stands_alone(m.leaf) && memory_kind(MAIR, m.leaf)
             == if a < RAM { 0x04u64 } else { 0xff },
 {
@@ -536,7 +536,7 @@ pub proof fn tables_allow_the_regions(
                 let e3 = memory(at.2 + 8 * i3);
                 assert(e3 == words[i3]);
                 assert(page_right(e3, start, access_at(regions, start)));
-                assert forall|i: int| 0 <= i < 4 implies (#[trigger] regions[i]).0.has(a) == regions[i].0.has(start) by {
+                assert forall|i: int| 0 <= i < 4 implies (#[trigger] regions[i]).0.contains(a) == regions[i].0.contains(start) by {
                     lemma_whole_pages(regions[i].0);
                 }
                 assert(access_at(regions, a) == access_at(regions, start));
@@ -580,14 +580,14 @@ pub proof fn tables_allow_the_kernel(
         image.start as int % PAGE as int == 0,
         image.end as int % PAGE as int == 0,
     ensures
-        image.has(a) ==> tables_allow_kernel(memory, at.0, a, how) == kernel_permits(access_at(regions, a), how),
+        image.contains(a) ==> tables_allow_kernel(memory, at.0, a, how) == kernel_permits(access_at(regions, a), how),
         0 <= a < RAM ==> tables_allow_kernel(memory, at.0, a, how) == (how != Use::Execute),
 {
     if 0 <= a < RAM {
         assert(level1_right(memory(at.0 + 8 * 0), 0, at.1));
         assert(kernel_leaf_allows(memory(at.0), how) <==> how != Use::Execute);
         assert(0u64 & 0x4000_0000_0000_0000 == 0 && 0u64 & 0x800_0000_0000_0000 == 0) by (bit_vector);
-    } else if image.has(a) {
+    } else if image.contains(a) {
         let e1 = memory(at.0 + 8 * 1);
         let e2 = memory(at.1 + 8 * 0);
         assert(level1_right(e1, 1, at.1) && level2_right(e2, 0, at.2));
@@ -598,7 +598,7 @@ pub proof fn tables_allow_the_kernel(
         assert(e3 == words[i3]);
         assert(has_page(image, i3));
         assert(page_right(e3, start, access_at(regions, start)));
-        assert forall|i: int| 0 <= i < 4 implies (#[trigger] regions[i]).0.has(a) == regions[i].0.has(start) by {
+        assert forall|i: int| 0 <= i < 4 implies (#[trigger] regions[i]).0.contains(a) == regions[i].0.contains(start) by {
             lemma_whole_pages(regions[i].0);
         }
         assert(access_at(regions, a) == access_at(regions, start));
@@ -643,10 +643,10 @@ pub proof fn swapping_stacks_is_enough(l: Layout, from: int, to: int, before: Se
     assert forall|i: int| 0 <= i < ENTRIES implies page_right(#[trigger] after[i], RAM + PAGE * i, access_at(is, RAM + PAGE * i)) by {
         let a = RAM + PAGE * i;
         assert(page_right(before[i], a, access_at(was, a)));
-        assert(l.stacks.has(a) ==> l.protected(a));
-        assert(l.stack_spec(from).has(a) ==> l.stacks.has(a));
-        assert(l.stack_spec(to).has(a) ==> l.stacks.has(a));
-        assert(l.stacks.has(a) ==> !l.shared(a));
+        assert(l.stacks.contains(a) ==> l.protected(a));
+        assert(l.stack_spec(from).contains(a) ==> l.stacks.contains(a));
+        assert(l.stack_spec(to).contains(a) ==> l.stacks.contains(a));
+        assert(l.stacks.contains(a) ==> !l.shared(a));
     }
 }
 
@@ -679,28 +679,28 @@ pub proof fn tables_isolate(
 
 proof fn lemma_whole_pages(range: Range)
     requires
-        range.natural(PAGE as int),
+        range.is_naturally_aligned(PAGE as int),
     ensures
         range.start as int % 4096 == 0,
         range.end as int % 4096 == 0,
-        forall|a: int| #[trigger] range.has(a) == range.has(a - a % 4096),
+        forall|a: int| #[trigger] range.contains(a) == range.contains(a - a % 4096),
 {
     lemma2_to64();
     lemma_natural_aligned(range, 12);
 }
 
-/// `access_at` looks for the first region, and `granted` for any.
+/// `access_at` looks for the first region, and `regions_permit` for any.
 proof fn lemma_granted(regions: Seq<(Range, Access)>, a: int, how: Use)
     requires
         expressible(regions),
     ensures
-        granted(regions, a, how) <==> access_at(regions, a) is Some && permits(access_at(regions, a)->0, how),
+        regions_permit(regions, a, how) <==> access_at(regions, a) is Some && permits(access_at(regions, a)->0, how),
         access_at(regions, a) is Some ==> RAM <= a < RAM + ENTRIES * PAGE,
 {
-    if granted(regions, a, how) {
-        let i = choose|i: int| 0 <= i < regions.len() && (#[trigger] regions[i]).0.has(a) && permits(regions[i].1, how);
-        assert(regions[i].0.has(a));
-        assert forall|j: int| 0 <= j < 4 && (#[trigger] regions[j]).0.has(a) implies i == j by {}
+    if regions_permit(regions, a, how) {
+        let i = choose|i: int| 0 <= i < regions.len() && (#[trigger] regions[i]).0.contains(a) && permits(regions[i].1, how);
+        assert(regions[i].0.contains(a));
+        assert forall|j: int| 0 <= j < 4 && (#[trigger] regions[j]).0.contains(a) implies i == j by {}
     }
     assert(covered_spec(regions[0].0) && covered_spec(regions[1].0) && covered_spec(regions[2].0) && covered_spec(regions[3].0));
 }

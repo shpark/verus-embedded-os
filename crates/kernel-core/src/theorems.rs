@@ -35,11 +35,11 @@ pub proof fn no_priority_inversion(s: State, w: int)
     requires
         s.dispatched(),
         0 <= w < s.tasks(),
-        holder(s.wait, s.owners, w) matches Some(o) && s.sched.sleep[o] == 0,
+        blocking_owner(s.wait, s.owners, w) matches Some(o) && s.sched.sleep[o] == 0,
     ensures
         s.base[w] <= s.sched.prio[w] <= s.sched.prio[s.current()],
 {
-    let o = holder(s.wait, s.owners, w).unwrap();
+    let o = blocking_owner(s.wait, s.owners, w).unwrap();
     assert(wait_ok(s, w));
     assert(s.sched.prio[w] <= s.sched.prio[o]);
     sched::chosen_is_ready_and_highest(s.sched);
@@ -51,18 +51,18 @@ pub proof fn no_stale_boost(s: State, t: int)
     requires
         s.wf(),
         0 <= t < s.tasks(),
-        forall|w: int| 0 <= w < s.tasks() ==> #[trigger] holder(s.wait, s.owners, w) != Some(t),
+        forall|w: int| 0 <= w < s.tasks() ==> #[trigger] blocking_owner(s.wait, s.owners, w) != Some(t),
     ensures
         s.sched.prio[t] == s.base[t],
 {
-    assert(justified(s, s.sched.prio, t));
+    assert(priority_has_source(s, s.sched.prio, t));
     let (w, n) = choose|w: int, n: nat|
-        0 <= w < s.sched.prio.len() && #[trigger] chain(s.wait, s.owners, w, n) == Some(t) && s.base[w]
+        0 <= w < s.sched.prio.len() && #[trigger] nth_blocking_owner(s.wait, s.owners, w, n) == Some(t) && s.base[w]
             == s.sched.prio[t];
     if n > 0 {
-        let u = chain(s.wait, s.owners, w, (n - 1) as nat).unwrap();
+        let u = nth_blocking_owner(s.wait, s.owners, w, (n - 1) as nat).unwrap();
         lemma_chain_in_range(s, w, (n - 1) as nat);
-        assert(holder(s.wait, s.owners, u) == Some(t));
+        assert(blocking_owner(s.wait, s.owners, u) == Some(t));
     }
 }
 
@@ -76,7 +76,7 @@ pub proof fn sleep_is_exact(pre: State, event: Event, post: State, t: int)
     ensures
         post.sched.sleep[t] == if event is Tick { pre.sched.sleep[t] - 1 } else { pre.sched.sleep[t] },
 {
-    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post);
     assert(pre.wait[t] == Wait::Nothing);
     assert forall|k: int| 0 <= k < pre.blocked.len() implies #[trigger] pre.blocked[k] != t by {
         assert(pre.blocked.contains(pre.blocked[k]));
@@ -87,7 +87,7 @@ pub proof fn sleep_is_exact(pre: State, event: Event, post: State, t: int)
 /// The event can provide what a task waits for.
 pub open spec fn supplies(event: Event, on: Wait) -> bool {
     match on {
-        Wait::Nothing | Wait::Forever => false,
+        Wait::Nothing | Wait::Stopped => false,
         Wait::Semaphore(i) => event == Event::SemGive(i) || event == Event::Signal(i),
         Wait::Mutex(m) => event == Event::Unlock(m),
         Wait::Room(q) => event matches Event::Receive(p, _) && p == q,
@@ -95,9 +95,9 @@ pub open spec fn supplies(event: Event, on: Wait) -> bool {
     }
 }
 
-/// A wait with a limit of `n` ticks ends on exactly the `n`th tick, unless the
+/// A wait with a timeout of `n` ticks ends on exactly the `n`th tick, unless the
 /// task gets what it waits for earlier. The two cases differ in `status`. A
-/// wait without a limit never times out.
+/// wait without a timeout never times out.
 pub proof fn timeout_is_exact(pre: State, event: Event, post: State, t: int)
     requires
         pre.wf(),
@@ -109,21 +109,21 @@ pub proof fn timeout_is_exact(pre: State, event: Event, post: State, t: int)
             let waits_on = post.wait[t] == pre.wait[t];
             let ready = post.wait[t] == Wait::Nothing && post.sched.sleep[t] == 0;
             if event is Tick {
-                match pre.limit[t] {
-                    None => waits_on && post.limit[t] is None,
+                match pre.timeout[t] {
+                    None => waits_on && post.timeout[t] is None,
                     Some(n) => if n == 1 {
                         ready && post.status[t] == Status::TimedOut
                     } else {
-                        waits_on && post.limit[t] == Some((n - 1) as u32)
+                        waits_on && post.timeout[t] == Some((n - 1) as u32)
                     },
                 }
             } else {
-                ||| waits_on && post.limit[t] == pre.limit[t]
+                ||| waits_on && post.timeout[t] == pre.timeout[t]
                 ||| ready && post.status[t] == Status::Done && supplies(event, pre.wait[t])
             }
         }),
 {
-    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post);
     if event is Tick {
         lemma_expired(pre, MAX_TASKS as int);
     } else {
@@ -148,7 +148,7 @@ pub proof fn timeout_has_no_effect(pre: State, post: State)
 }
 
 /// A call that returns at once without success, because it was refused or had
-/// a limit of zero, changes only the caller's status.
+/// a timeout of zero, changes only the caller's status.
 pub proof fn failed_call_has_no_effect(pre: State, event: Event, post: State)
     requires
         pre.wf(),
@@ -165,10 +165,10 @@ pub proof fn failed_call_has_no_effect(pre: State, event: Event, post: State)
 }
 
 /// A lock call that returns with success has given the mutex to the caller.
-pub proof fn lock_outcome(pre: State, m: usize, limit: Limit, post: State)
+pub proof fn lock_success_means_ownership(pre: State, m: usize, timeout: Timeout, post: State)
     requires
         pre.dispatched(),
-        next(pre, Event::Lock(m, limit), post),
+        next(pre, Event::Lock(m, timeout), post),
         post.wait[pre.current()] == Wait::Nothing,
     ensures
         post.status[pre.current()] == Status::Done ==> m < MAX_MUTEXES && post.owners[m as int] == Some(pre.current() as usize),
@@ -177,7 +177,7 @@ pub proof fn lock_outcome(pre: State, m: usize, limit: Limit, post: State)
 }
 
 /// So has one that succeeds after waiting, and one that times out has not.
-pub proof fn lock_wait_outcome(pre: State, event: Event, post: State, t: int, m: usize)
+pub proof fn lock_success_after_wait_means_ownership(pre: State, event: Event, post: State, t: int, m: usize)
     requires
         pre.wf(),
         next(pre, event, post),
@@ -193,7 +193,7 @@ pub proof fn lock_wait_outcome(pre: State, event: Event, post: State, t: int, m:
     if event is Tick {
         lemma_expired(pre, MAX_TASKS as int);
     } else {
-        let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+        let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post);
         assert(event == Event::Unlock(m));
         assert(pre.sched.sleep[t] == -1);
         assert(t != pre.current());
@@ -230,7 +230,7 @@ pub proof fn result_is_stable(pre: State, event: Event, post: State, t: int)
         post.status[t] == pre.status[t],
         post.message[t] == pre.message[t],
 {
-    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post);
     assert forall|k: int| 0 <= k < pre.blocked.len() implies #[trigger] pre.blocked[k] != t by {
         assert(pre.blocked.contains(pre.blocked[k]));
     }
@@ -245,9 +245,9 @@ pub proof fn stopped_for_good(pre: State, event: Event, post: State, t: int)
         pre.wf(),
         next(pre, event, post),
         0 <= t < pre.tasks(),
-        pre.wait[t] == Wait::Forever,
+        pre.wait[t] == Wait::Stopped,
     ensures
-        post.wait[t] == Wait::Forever,
+        post.wait[t] == Wait::Stopped,
         post.wf() ==> post.sched.sleep[t] == -1,
 {
     assert(wait_ok(pre, t));
@@ -262,7 +262,7 @@ pub proof fn stop_is_contained(pre: State, post: State)
         next(pre, Event::Stop, post),
         pre.current() != IDLE,
     ensures
-        post.wait == pre.wait.update(pre.current(), Wait::Forever),
+        post.wait == pre.wait.update(pre.current(), Wait::Stopped),
         post.semaphores == pre.semaphores,
         post.owners == pre.owners,
         post.queues == pre.queues,
@@ -271,7 +271,7 @@ pub proof fn stop_is_contained(pre: State, post: State)
                 &&& #[trigger] post.sched.sleep[t] == pre.sched.sleep[t]
                 &&& post.status[t] == pre.status[t]
                 &&& post.message[t] == pre.message[t]
-                &&& post.limit[t] == pre.limit[t]
+                &&& post.timeout[t] == pre.timeout[t]
             },
 {
 }
@@ -321,7 +321,7 @@ pub proof fn messages_are_conserved(pre: State, event: Event, post: State, q: in
             None => Seq::empty(),
         }) + post.queues[q],
 {
-    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post);
     if event is Tick {
         lemma_expired(pre, MAX_TASKS as int);
     }
@@ -408,7 +408,7 @@ pub proof fn units_are_conserved(pre: State, event: Event, post: State, i: int)
         pre.semaphores[i] + given(pre, event, i) == post.semaphores[i] + if taker(pre, event, i) is Some { 1int } else { 0 },
         taker(pre, event, i) matches Some(t) ==> post.wait[t] == Wait::Nothing && post.status[t] == Status::Done,
 {
-    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post);
     if event is Tick {
         lemma_expired(pre, MAX_TASKS as int);
     }
@@ -480,13 +480,13 @@ proof fn lemma_queue_step(pre: State, event: Event, post: State) -> (rest: Seq<i
             &&& post.sched.queue.last() == pre.current()
         },
 {
-    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post);
     let c = pre.current();
     let (a, b) = (pre.sched.queue, post.sched.queue);
     let without = pre.sched.without_current();
     assert(a.contains(c));
     if event is Tick {
-        let s = pre.expired(MAX_TASKS as int);
+        let s = pre.count_down_timeouts(MAX_TASKS as int);
         lemma_expired(pre, MAX_TASKS as int);
         let kc = a.index_of(c);
         assert(s.sched.queue[kc] == c);
@@ -523,15 +523,15 @@ proof fn lemma_chain_bounds(s: State, prio: Seq<int>, w: int, n: nat)
         inherited(s, prio),
         0 <= w < s.tasks(),
     ensures
-        chain(s.wait, s.owners, w, n) matches Some(t) ==> 0 <= t < s.tasks() && s.base[w] <= prio[t],
+        nth_blocking_owner(s.wait, s.owners, w, n) matches Some(t) ==> 0 <= t < s.tasks() && s.base[w] <= prio[t],
     decreases n,
 {
     lemma_chain_in_range(s, w, n);
     if n > 0 {
         lemma_chain_bounds(s, prio, w, (n - 1) as nat);
         lemma_chain_in_range(s, w, (n - 1) as nat);
-        if let Some(u) = chain(s.wait, s.owners, w, (n - 1) as nat) {
-            assert(prio[u] <= prio[chain(s.wait, s.owners, w, n).unwrap_or(u)] || holder(s.wait, s.owners, u) is None);
+        if let Some(u) = nth_blocking_owner(s.wait, s.owners, w, (n - 1) as nat) {
+            assert(prio[u] <= prio[nth_blocking_owner(s.wait, s.owners, w, n).unwrap_or(u)] || blocking_owner(s.wait, s.owners, u) is None);
         }
     }
 }
@@ -548,12 +548,12 @@ proof fn lemma_inherited_unique(a: State, b: State)
         a.sched.prio == b.sched.prio,
 {
     assert forall|t: int| 0 <= t < a.tasks() implies a.sched.prio[t] == b.sched.prio[t] by {
-        assert(justified(a, a.sched.prio, t));
-        assert(justified(b, b.sched.prio, t));
+        assert(priority_has_source(a, a.sched.prio, t));
+        assert(priority_has_source(b, b.sched.prio, t));
         let (w, n) = choose|w: int, n: nat|
-            0 <= w < a.sched.prio.len() && #[trigger] chain(a.wait, a.owners, w, n) == Some(t) && a.base[w] == a.sched.prio[t];
+            0 <= w < a.sched.prio.len() && #[trigger] nth_blocking_owner(a.wait, a.owners, w, n) == Some(t) && a.base[w] == a.sched.prio[t];
         let (x, m) = choose|x: int, m: nat|
-            0 <= x < b.sched.prio.len() && #[trigger] chain(b.wait, b.owners, x, m) == Some(t) && b.base[x] == b.sched.prio[t];
+            0 <= x < b.sched.prio.len() && #[trigger] nth_blocking_owner(b.wait, b.owners, x, m) == Some(t) && b.base[x] == b.sched.prio[t];
         lemma_chain_bounds(b, b.sched.prio, w, n);
         lemma_chain_bounds(a, a.sched.prio, x, m);
     }
@@ -572,8 +572,8 @@ pub proof fn next_is_deterministic(pre: State, event: Event, a: State, b: State)
     ensures
         a == b,
 {
-    let m = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, a);
-    let n = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, b);
+    let m = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, a);
+    let n = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, b);
     lemma_effect_unique(pre, event, m, n);
     lemma_inherited_unique(a, b);
     lemma_first_highest_unique(a.sched.queue, a.sched.prio, a.current(), b.current());
@@ -700,7 +700,7 @@ pub open spec fn wait_ended(s: Seq<State>, e: Seq<Event>, t: int, n: u32, i: int
     }
 }
 
-/// A task that waits with a limit of `n` ticks waits until the `n`th tick or
+/// A task that waits with a timeout of `n` ticks waits until the `n`th tick or
 /// until it gets what it waits for, whichever comes first. No execution goes on
 /// past the `n`th tick with the task still waiting.
 pub proof fn wait_lasts_at_most_n_ticks(s: Seq<State>, e: Seq<Event>, t: int, n: u32, i: int)
@@ -709,16 +709,16 @@ pub proof fn wait_lasts_at_most_n_ticks(s: Seq<State>, e: Seq<Event>, t: int, n:
         0 <= i <= e.len(),
         0 <= t < s[0].tasks(),
         s[0].wait[t] != Wait::Nothing,
-        s[0].limit[t] == Some(n),
+        s[0].timeout[t] == Some(n),
     ensures
         ({
-            ||| s[i].wait[t] == s[0].wait[t] && ticks(e, i) < n && s[i].limit[t] == Some((n - ticks(e, i)) as u32)
+            ||| s[i].wait[t] == s[0].wait[t] && ticks(e, i) < n && s[i].timeout[t] == Some((n - ticks(e, i)) as u32)
             ||| exists|j: int| j < i && #[trigger] wait_ended(s, e, t, n, j)
         }),
     decreases i,
 {
     if i == 0 {
-        assert(s[0].limit[t] matches Some(n) ==> n > 0);
+        assert(s[0].timeout[t] matches Some(n) ==> n > 0);
     } else {
         wait_lasts_at_most_n_ticks(s, e, t, n, i - 1);
         lemma_dispatched(s, e, i - 1);
@@ -788,7 +788,7 @@ pub proof fn interrupt_is_transparent(pre: State, event: Event, post: State)
             &&& post.message[c] == pre.message[c]
         }),
 {
-    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && settle(mid, post);
+    let mid = choose|mid: State| #[trigger] effect(pre, event, mid) && reschedule(mid, post);
     let c = pre.current();
     assert(pre.wait[c] == Wait::Nothing);
     assert forall|k: int| 0 <= k < pre.blocked.len() implies #[trigger] pre.blocked[k] != c by {
@@ -796,43 +796,43 @@ pub proof fn interrupt_is_transparent(pre: State, event: Event, post: State)
     }
 }
 
-/// What `expired` does, task by task.
+/// What `count_down_timeouts` does, task by task.
 pub proof fn lemma_expired(s: State, n: int)
     requires
         s.ok(),
         0 <= n <= MAX_TASKS,
     ensures
         ({
-            let r = s.expired(n);
+            let r = s.count_down_timeouts(n);
             &&& r == (State {
                 sched: sched::State { sleep: r.sched.sleep, queue: r.sched.queue, ..s.sched },
                 wait: r.wait,
                 blocked: r.blocked,
-                limit: r.limit,
+                timeout: r.timeout,
                 status: r.status,
                 ..s
             })
             &&& r.sched.sleep.len() == s.sched.sleep.len()
             &&& r.wait.len() == MAX_TASKS
             &&& r.status.len() == MAX_TASKS
-            &&& r.limit.len() == MAX_TASKS
+            &&& r.timeout.len() == MAX_TASKS
             &&& r.blocked.no_duplicates()
             &&& s.sched.queue.is_prefix_of(r.sched.queue)
             &&& sched::queue_ok(r.sched.queue, r.sched.sleep)
             &&& forall|t: int| 0 <= t < MAX_TASKS ==> (#[trigger] r.blocked.contains(t) <==> r.wait[t] != Wait::Nothing)
             &&& forall|t: int|
                 #![trigger r.wait[t]]
-                #![trigger r.limit[t]]
+                #![trigger r.timeout[t]]
                 #![trigger r.status[t]]
                 #![trigger r.sched.sleep[t]]
-                0 <= t < MAX_TASKS ==> if t < n && s.limit[t] == Some(1u32) {
+                0 <= t < MAX_TASKS ==> if t < n && s.timeout[t] == Some(1u32) {
                     &&& r.wait[t] == Wait::Nothing
-                    &&& r.limit[t] is None
+                    &&& r.timeout[t] is None
                     &&& r.status[t] == Status::TimedOut
                     &&& r.sched.sleep[t] == 0
                 } else {
                     &&& r.wait[t] == s.wait[t]
-                    &&& r.limit[t] == (if t < n && s.limit[t] is Some { Some((s.limit[t].unwrap() - 1) as u32) } else { s.limit[t] })
+                    &&& r.timeout[t] == (if t < n && s.timeout[t] is Some { Some((s.timeout[t].unwrap() - 1) as u32) } else { s.timeout[t] })
                     &&& r.status[t] == s.status[t]
                     &&& t < s.tasks() ==> r.sched.sleep[t] == s.sched.sleep[t]
                 }
@@ -841,10 +841,10 @@ pub proof fn lemma_expired(s: State, n: int)
 {
     if n > 0 {
         lemma_expired(s, n - 1);
-        let r = s.expired(n - 1);
+        let r = s.count_down_timeouts(n - 1);
         let t = n - 1;
-        assert(r.limit[t] == s.limit[t]);
-        if s.limit[t] == Some(1u32) {
+        assert(r.timeout[t] == s.timeout[t]);
+        if s.timeout[t] == Some(1u32) {
             assert(s.wait[t] != Wait::Nothing);
             assert(t < s.tasks());
             assert(r.wait[t] == s.wait[t]);
@@ -852,7 +852,7 @@ pub proof fn lemma_expired(s: State, n: int)
             sched::lemma_remove(r.blocked, r.blocked.index_of(t));
             assert(r.sched.sleep[t] == -1);
             sched::lemma_push(r.sched.queue, t);
-            let now = s.expired(n);
+            let now = s.count_down_timeouts(n);
             assert forall|u: int| 0 <= u < now.sched.sleep.len() implies (#[trigger] now.sched.queue.contains(u) <==> now.sched.sleep[u]
                 == 0) by {
                 assert(r.sched.queue.contains(u) <==> r.sched.sleep[u] == 0);
@@ -866,12 +866,12 @@ proof fn lemma_chain_in_range(s: State, w: int, n: nat)
         s.ok(),
         0 <= w < s.tasks(),
     ensures
-        chain(s.wait, s.owners, w, n) matches Some(u) ==> 0 <= u < s.tasks(),
+        nth_blocking_owner(s.wait, s.owners, w, n) matches Some(u) ==> 0 <= u < s.tasks(),
     decreases n,
 {
     if n > 0 {
         lemma_chain_in_range(s, w, (n - 1) as nat);
-        if let Some(u) = chain(s.wait, s.owners, w, (n - 1) as nat) {
+        if let Some(u) = nth_blocking_owner(s.wait, s.owners, w, (n - 1) as nat) {
             assert(wait_ok(s, u));
         }
     }

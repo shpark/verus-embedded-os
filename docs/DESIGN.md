@@ -126,7 +126,7 @@ derives from `next` alone:
 | A sleep of `n` ticks ends on exactly the `n`th tick | `sleep_lasts_n_ticks` |
 | A wait with a limit ends on exactly the `n`th tick, or with success before | `wait_lasts_at_most_n_ticks` |
 | A call that fails or times out has no effect on any object | `failed_call_has_no_effect`, `timeout_has_no_effect` |
-| A lock that succeeds gives the caller the mutex, until it unlocks | `lock_outcome`, `lock_wait_outcome`, `mutual_exclusion` |
+| A lock that succeeds gives the caller the mutex, until it unlocks | `lock_success_means_ownership`, `lock_success_after_wait_means_ownership`, `mutual_exclusion` |
 | Messages leave a queue in the order they entered; none is lost or duplicated | `messages_are_conserved` |
 | No semaphore unit is lost or made up | `units_are_conserved` |
 | The result of a call does not change before the task sees it | `result_is_stable` |

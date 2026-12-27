@@ -25,5 +25,5 @@ const fn encode(op: Op) -> u32 {
     }
 }
 
-pub const SAVE: [u32; ARM64_SAVE] = encode_program!(context::arm64_save, ARM64_SAVE);
-pub const RESTORE: [u32; ARM64_RESTORE] = encode_program!(context::arm64_restore, ARM64_RESTORE);
+pub const SAVE: [u32; ARM64_SAVE] = encode_program!(context::arm64_save_op, ARM64_SAVE);
+pub const RESTORE: [u32; ARM64_RESTORE] = encode_program!(context::arm64_restore_op, ARM64_RESTORE);

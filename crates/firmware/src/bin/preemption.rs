@@ -1,4 +1,4 @@
-//! M1 demo and boot-time self-test.
+//! Preemption demo and boot-time self-test.
 //!
 //! `low` spins without ever yielding, so `high` can only run again if the
 //! timer preempts `low`. When both are done, two register-integrity tasks and
@@ -58,7 +58,7 @@ extern "C" fn low() -> ! {
         core::hint::spin_loop();
     }
     println!("task:low resume");
-    println!("m1: pass");
+    println!("preemption: pass");
     done()
 }
 

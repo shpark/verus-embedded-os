@@ -37,7 +37,7 @@ DEFAULT_ELF_DIR = (
 @dataclass
 class Scenario:
     name: str
-    image: str = "m1"
+    image: str = "preemption"
     description: str = ""
     enabled_by_default: bool = True
     expected_exit: int = 0
@@ -60,7 +60,7 @@ class Scenario:
     def from_dict(cls, data: dict[str, Any]) -> "Scenario":
         return cls(
             name=data["name"],
-            image=data.get("image", "m1"),
+            image=data.get("image", "preemption"),
             description=data.get("description", ""),
             enabled_by_default=bool(data.get("enabled_by_default", True)),
             expected_exit=int(data.get("expected_exit", 0)),
@@ -286,13 +286,13 @@ def run_self_test() -> int:
             name="self-preempt",
             expected_exit=0,
             timeout=2,
-            must_contain=[r"verus-kernel: boot ok", r"m1: pass"],
+            must_contain=[r"verus-kernel: boot ok", r"preemption: pass"],
             must_not_contain=[r"PANIC:"],
             ordered_patterns=[
                 r"task:low start",
                 r"task:high start",
                 r"task:low resume",
-                r"m1: pass",
+                r"preemption: pass",
             ],
             min_matches={r"tick": 2},
             max_matches={r"task:high start": 1},
@@ -301,13 +301,13 @@ def run_self_test() -> int:
         cases: list[tuple[str, str, bool, str]] = [
             (
                 "valid preemption trace passes",
-                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntick\\ntask:low resume\\nm1: pass\\n'\nexit 0",
+                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntick\\ntask:low resume\\npreemption: pass\\n'\nexit 0",
                 True,
                 "",
             ),
             (
                 "wrong exit code fails",
-                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntick\\ntask:low resume\\nm1: pass\\n'\nexit 2",
+                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntick\\ntask:low resume\\npreemption: pass\\n'\nexit 2",
                 False,
                 "exit code mismatch",
             ),
@@ -319,25 +319,25 @@ def run_self_test() -> int:
             ),
             (
                 "panic marker fails",
-                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntick\\ntask:low resume\\nPANIC: oops\\nm1: pass\\n'\nexit 0",
+                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntick\\ntask:low resume\\nPANIC: oops\\npreemption: pass\\n'\nexit 0",
                 False,
                 "forbidden pattern",
             ),
             (
                 "out-of-order preemption fails",
-                "printf 'verus-kernel: boot ok\\ntask:high start\\ntick\\ntask:low start\\ntick\\ntask:low resume\\nm1: pass\\n'\nexit 0",
+                "printf 'verus-kernel: boot ok\\ntask:high start\\ntick\\ntask:low start\\ntick\\ntask:low resume\\npreemption: pass\\n'\nexit 0",
                 False,
                 "ordered pattern #2",
             ),
             (
                 "insufficient ticks fails",
-                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntask:low resume\\nm1: pass\\n'\nexit 0",
+                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntask:low resume\\npreemption: pass\\n'\nexit 0",
                 False,
                 "expected at least 2",
             ),
             (
                 "too many high-task starts fails",
-                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntask:high start\\ntick\\ntask:low resume\\nm1: pass\\n'\nexit 0",
+                "printf 'verus-kernel: boot ok\\ntask:low start\\ntick\\ntask:high start\\ntask:high start\\ntick\\ntask:low resume\\npreemption: pass\\n'\nexit 0",
                 False,
                 "expected at most 1",
             ),

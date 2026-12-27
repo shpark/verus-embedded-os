@@ -36,5 +36,5 @@ const fn encode(op: Op) -> u32 {
     }
 }
 
-pub const SAVE: [u32; RISCV_SAVE] = encode_program!(context::riscv_save, RISCV_SAVE);
-pub const RESTORE: [u32; RISCV_RESTORE] = encode_program!(context::riscv_restore, RISCV_RESTORE);
+pub const SAVE: [u32; RISCV_SAVE] = encode_program!(context::riscv_save_op, RISCV_SAVE);
+pub const RESTORE: [u32; RISCV_RESTORE] = encode_program!(context::riscv_restore_op, RISCV_RESTORE);

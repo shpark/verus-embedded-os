@@ -40,7 +40,7 @@ pub type Entry = extern "C" fn() -> !;
 /// call from here is a fault.
 pub type Handler = fn(&mut Interrupt);
 
-/// As a limit: wait for as long as it takes.
+/// As a timeout: wait for as long as it takes.
 pub const FOREVER: u32 = u32::MAX;
 
 #[repr(C, align(4096))]
@@ -244,17 +244,17 @@ pub unsafe fn kernel_entry(why: Entered) -> *mut Context {
             let handler = handler.unwrap_or_else(|| panic!("no handler for interrupt {line}")).1;
             handler(&mut Interrupt { dispatcher, ticks: system.ticks });
         }
-        Entered::Syscall { number, args: [a, b, limit] } => {
-            let limit = if limit == FOREVER as usize { None } else { Some(limit as u32) };
+        Entered::Syscall { number, args: [a, b, timeout] } => {
+            let timeout = if timeout == FOREVER as usize { None } else { Some(timeout as u32) };
             dispatcher.call(match number {
                 SYS_YIELD => Event::Yield,
                 SYS_SLEEP => Event::Sleep(a as u32),
-                SYS_SEM_TAKE => Event::SemTake(a, limit),
+                SYS_SEM_TAKE => Event::SemTake(a, timeout),
                 SYS_SEM_GIVE => Event::SemGive(a),
-                SYS_LOCK => Event::Lock(a, limit),
+                SYS_LOCK => Event::Lock(a, timeout),
                 SYS_UNLOCK => Event::Unlock(a),
-                SYS_SEND => Event::Send(a, b, limit),
-                SYS_RECEIVE => Event::Receive(a, limit),
+                SYS_SEND => Event::Send(a, b, timeout),
+                SYS_RECEIVE => Event::Receive(a, timeout),
                 SYS_STOP => Event::Stop,
                 SYS_TICKS => {
                     arch::set_result(context(current), [0, system.ticks as usize]);
@@ -332,8 +332,8 @@ fn report(task: usize, layout: Layout, fault: Fault) {
 }
 
 /// Make a system call on a kernel object.
-pub(crate) fn call(number: usize, a: usize, b: usize, limit: u32) -> Result<usize, Error> {
-    match arch::syscall(number, [a, b, limit as usize]) {
+pub(crate) fn call(number: usize, a: usize, b: usize, timeout: u32) -> Result<usize, Error> {
+    match arch::syscall(number, [a, b, timeout as usize]) {
         [0, message] => Ok(message),
         [1, _] => Err(Error::Refused),
         _ => Err(Error::TimedOut),

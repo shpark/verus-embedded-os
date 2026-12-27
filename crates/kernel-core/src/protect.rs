@@ -26,8 +26,8 @@ pub open spec fn permits(access: Access, how: Use) -> bool {
 }
 
 /// One of the regions of a task permits it.
-pub open spec fn granted(regions: Seq<(Range, Access)>, a: int, how: Use) -> bool {
-    exists|i: int| 0 <= i < regions.len() && (#[trigger] regions[i]).0.has(a) && permits(regions[i].1, how)
+pub open spec fn regions_permit(regions: Seq<(Range, Access)>, a: int, how: Use) -> bool {
+    exists|i: int| 0 <= i < regions.len() && (#[trigger] regions[i]).0.contains(a) && permits(regions[i].1, how)
 }
 
 // RISC-V physical memory protection (PMP)
@@ -196,12 +196,12 @@ pub proof fn switching_changes_the_stack_only(l: Layout, from: int, to: int, bit
 pub fn pmp(regions: &[(Range, Access); 4], bits: PmpBits, deny_rest: bool) -> (r: Pmp)
     requires
         bits.wf(),
-        forall|i: int| 0 <= i < 4 ==> (#[trigger] regions@[i]).0.natural(8),
+        forall|i: int| 0 <= i < 4 ==> (#[trigger] regions@[i]).0.is_naturally_aligned(8),
         disjoint(regions@),
     ensures
 // A task can do what its regions permit, and nothing else.
 
-        forall|a: int, how: Use| #[trigger] r.allows(bits, a, how) == granted(regions@, a, how),
+        forall|a: int, how: Use| #[trigger] r.allows(bits, a, how) == regions_permit(regions@, a, how),
         // Entries behind these have no say, or else these do not depend on their order.
         deny_rest ==> forall|a: int| 0 <= a < address_limit() ==> #[trigger] r.decided(a),
         !deny_rest ==> forall|a: int, i: int, j: int|
@@ -224,18 +224,18 @@ pub fn pmp(regions: &[(Range, Access); 4], bits: PmpBits, deny_rest: bool) -> (r
         assert(0u8 & 1 == 0 && 0u8 & 2 == 0 && 0u8 & 4 == 0) by (bit_vector);
         // Entry i is for region of(i).
         let of = |i: int| if i == 0 { 3int } else { i - 1 };
-        assert forall|i: int, a: int| 0 <= i < 4 implies #[trigger] r.matches(i, a) == regions@[of(i)].0.has(a) by {}
+        assert forall|i: int, a: int| 0 <= i < 4 implies #[trigger] r.matches(i, a) == regions@[of(i)].0.contains(a) by {}
         assert forall|i: int, how: Use| 0 <= i < 4 implies (#[trigger] r.config@[i] & #[trigger] bits.of(how) != 0 <==> permits(
             regions@[of(i)].1,
             how,
         )) by {}
         assert forall|i: int, j: int, a: int| 0 <= i < 4 && 0 <= j < 4 && #[trigger] r.matches(i, a) && #[trigger] r.matches(j, a) implies i
             == j by {
-            assert(regions@[of(i)].0.has(a) && regions@[of(j)].0.has(a));
+            assert(regions@[of(i)].0.contains(a) && regions@[of(j)].0.contains(a));
         }
-        assert forall|a: int, how: Use| #[trigger] r.allows(bits, a, how) == granted(regions@, a, how) by {
-            if granted(regions@, a, how) {
-                let k = choose|k: int| 0 <= k < 4 && (#[trigger] regions@[k]).0.has(a) && permits(regions@[k].1, how);
+        assert forall|a: int, how: Use| #[trigger] r.allows(bits, a, how) == regions_permit(regions@, a, how) by {
+            if regions_permit(regions@, a, how) {
+                let k = choose|k: int| 0 <= k < 4 && (#[trigger] regions@[k]).0.contains(a) && permits(regions@[k].1, how);
                 let i = if k == 3 { 0 } else { k + 1 };
                 assert(of(i) == k);
                 assert(r.matches(i, a));
@@ -244,7 +244,7 @@ pub fn pmp(regions: &[(Range, Access); 4], bits: PmpBits, deny_rest: bool) -> (r
             if r.allows(bits, a, how) {
                 let i = choose|i: int| #[trigger] r.decides(i, a) && r.config@[i] & bits.of(how) != 0;
                 assert(i != 4);
-                assert(regions@[of(i)].0.has(a) && permits(regions@[of(i)].1, how));
+                assert(regions@[of(i)].0.contains(a) && permits(regions@[of(i)].1, how));
             }
         }
         if deny_rest {
@@ -297,10 +297,10 @@ impl MpuRegion {
 /// them causes a fault.
 pub fn mpu(range: Range, access: Access) -> (r: MpuRegion)
     requires
-        range.natural(32),
+        range.is_naturally_aligned(32),
         range.end <= 0xffff_ffff,
     ensures
-        forall|a: int| #[trigger] r.matches(a) <==> range.has(a),
+        forall|a: int| #[trigger] r.matches(a) <==> range.contains(a),
         forall|how: Use| #[trigger] r.allows(how) <==> permits(access, how),
 {
     proof {
@@ -341,26 +341,26 @@ pub open spec fn mpu_allows(words: Seq<MpuRegion>, a: int, how: Use) -> bool {
 
 // From registers to isolation
 
-/// What a task may do is defined twice: by `granted` here, and by `task_can_read`,
+/// What a task may do is defined twice: by `regions_permit` here, and by `task_can_read`,
 /// `task_can_write` and `task_can_execute` in `memory`. Both definitions agree.
 pub proof fn rights_definitions_agree(l: Layout, task: int, a: int, how: Use)
     ensures
-        granted(l.regions_spec(task), a, how) == match how {
+        regions_permit(l.regions_spec(task), a, how) == match how {
             Use::Read => l.task_can_read(task, a),
             Use::Write => l.task_can_write(task, a),
             Use::Execute => l.task_can_execute(task, a),
         },
 {
     let regions = l.regions_spec(task);
-    if granted(regions, a, how) {
-        let i = choose|i: int| 0 <= i < regions.len() && (#[trigger] regions[i]).0.has(a) && permits(regions[i].1, how);
-        assert(l.regions_spec(task)[i].0.has(a));
+    if regions_permit(regions, a, how) {
+        let i = choose|i: int| 0 <= i < regions.len() && (#[trigger] regions[i]).0.contains(a) && permits(regions[i].1, how);
+        assert(l.regions_spec(task)[i].0.contains(a));
     }
 }
 
 /// `a` is in the kernel's memory or in the stack of another task.
 pub open spec fn off_limits(l: Layout, task: int, a: int) -> bool {
-    l.kernel.has(a) || exists|other: int| 0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).has(a)
+    l.kernel.contains(a) || exists|other: int| 0 <= other < MAX_TASKS && other != task && #[trigger] l.stack_spec(other).contains(a)
 }
 
 pub proof fn lemma_nothing_granted(l: Layout, task: int, a: int, how: Use)
@@ -369,7 +369,7 @@ pub proof fn lemma_nothing_granted(l: Layout, task: int, a: int, how: Use)
         0 <= task < MAX_TASKS,
         off_limits(l, task, a),
     ensures
-        !granted(l.regions_spec(task), a, how),
+        !regions_permit(l.regions_spec(task), a, how),
 {
     tasks_are_isolated(l, task, a);
     rights_definitions_agree(l, task, a, how);
@@ -386,7 +386,7 @@ pub proof fn pmp_isolates(l: Layout, task: int, r: Pmp, bits: PmpBits, a: int, h
         l.wf(),
         0 <= task < MAX_TASKS,
         off_limits(l, task, a),
-        forall|x: int, u: Use| #[trigger] r.allows(bits, x, u) == granted(l.regions_spec(task), x, u),
+        forall|x: int, u: Use| #[trigger] r.allows(bits, x, u) == regions_permit(l.regions_spec(task), x, u),
     ensures
         !r.allows(bits, a, how),
 {
@@ -401,7 +401,7 @@ pub proof fn mpu_isolates(l: Layout, task: int, words: Seq<MpuRegion>, a: int, h
         0 <= task < MAX_TASKS,
         off_limits(l, task, a),
         words.len() == 4,
-        forall|i: int, x: int| 0 <= i < 4 ==> (#[trigger] words[i].matches(x) <==> l.regions_spec(task)[i].0.has(x)),
+        forall|i: int, x: int| 0 <= i < 4 ==> (#[trigger] words[i].matches(x) <==> l.regions_spec(task)[i].0.contains(x)),
         forall|i: int, u: Use| 0 <= i < 4 ==> (#[trigger] words[i].allows(u) <==> permits(l.regions_spec(task)[i].1, u)),
     ensures
         !mpu_allows(words, a, how),
@@ -409,7 +409,7 @@ pub proof fn mpu_isolates(l: Layout, task: int, words: Seq<MpuRegion>, a: int, h
     lemma_nothing_granted(l, task, a, how);
     if mpu_allows(words, a, how) {
         let i = choose|i: int| 0 <= i < words.len() && #[trigger] words[i].matches(a) && words[i].allows(how);
-        assert(l.regions_spec(task)[i].0.has(a));
+        assert(l.regions_spec(task)[i].0.contains(a));
     }
 }
 

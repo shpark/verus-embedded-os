@@ -87,8 +87,9 @@ pub struct Mutex<T> {
 }
 
 // SAFETY: at most one task at a time holds the mutex: `kernel_core::theorems`
-// proves `lock_outcome`, `lock_wait_outcome` and `mutual_exclusion` for one kernel,
-// and by the contract of `new` only tasks of one core, so of one kernel, use it.
+// proves `lock_success_means_ownership`, `lock_success_after_wait_means_ownership` and
+// `mutual_exclusion` for one kernel, and by the contract of `new` only tasks of one
+// core, so of one kernel, use it.
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
