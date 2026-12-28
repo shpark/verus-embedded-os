@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Draw the figures of the documentation with https://github.com/shpark/plain-figures.
+"""Draw the figures of the documentation with https://github.com/shpark/clean-figures.
 
-Usage: PLAIN_FIGURES=PATH/TO/plain-figures docs/figures/build.py
+Usage: CLEAN_FIGURES=PATH/TO/clean-figures docs/figures/build.py
 """
 import os
 import sys
@@ -9,9 +9,10 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-KIT = Path(os.environ.get("PLAIN_FIGURES", HERE.parents[2] / "plain-figures"))
-sys.path.insert(0, str(KIT / "skills/plain-figures/scripts"))
-from plainfig import figure, main, waveform
+BESIDE = [HERE.parents[2] / name for name in ("clean-figures", "plain-figures")]      # the kit had the second name before
+KIT = Path(os.environ.get("CLEAN_FIGURES") or next(filter(Path.exists, BESIDE), BESIDE[0]))
+sys.path.insert(0, str(KIT / "skills/clean-figures/scripts"))
+from cleanfig import figure, main, waveform
 
 
 @figure("layers", "Layers of the kernel",
